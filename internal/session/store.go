@@ -108,7 +108,7 @@ func Open(path string, r *plugin.Registry) (*Store, error) {
 		}
 	}
 	var version int
-	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version > 3 {
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version > 4 {
 		db.Close()
 		return nil, fmt.Errorf("unsupported database schema version %d: %v", version, err)
 	}
@@ -156,6 +156,22 @@ PRAGMA user_version=1;`
 			return nil, e
 		}
 		if _, e = tx.ExecContext(ctx, deviceSchema); e != nil {
+			tx.Rollback()
+			db.Close()
+			return nil, e
+		}
+		if e = tx.Commit(); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
+	if version < 4 {
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			db.Close()
+			return nil, e
+		}
+		if _, e = tx.ExecContext(ctx, hostSchema); e != nil {
 			tx.Rollback()
 			db.Close()
 			return nil, e

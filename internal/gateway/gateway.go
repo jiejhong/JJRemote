@@ -19,19 +19,22 @@ import (
 
 	"github.com/jiejhong/JJRemote/internal/agenthub"
 	"github.com/jiejhong/JJRemote/internal/device"
+	"github.com/jiejhong/JJRemote/internal/host"
 	"github.com/jiejhong/JJRemote/internal/plugin"
 	"github.com/jiejhong/JJRemote/internal/session"
 )
 
 type Gateway struct {
-	store    *session.Store
-	registry *plugin.Registry
-	token    string
-	web      string
-	agents   *agenthub.Hub
-	devices  *device.Manager
-	socket   socketState
-	handler  http.Handler
+	store      *session.Store
+	registry   *plugin.Registry
+	token      string
+	web        string
+	agents     *agenthub.Hub
+	devices    *device.Manager
+	hosts      *host.Service
+	remoteHost string
+	socket     socketState
+	handler    http.Handler
 }
 
 func New(s *session.Store, r *plugin.Registry, token, web string, hubs ...*agenthub.Hub) (http.Handler, error) {
@@ -42,12 +45,31 @@ func New(s *session.Store, r *plugin.Registry, token, web string, hubs ...*agent
 	return NewWithDevices(s, r, token, web, hub, nil)
 }
 func NewWithDevices(s *session.Store, r *plugin.Registry, token, web string, hub *agenthub.Hub, devices *device.Manager) (http.Handler, error) {
+	return NewWithHost(s, r, token, web, hub, devices, nil, "")
+}
+func NewWithHost(s *session.Store, r *plugin.Registry, token, web string, hub *agenthub.Hub, devices *device.Manager, hosts *host.Service, remoteHost string) (http.Handler, error) {
 	if len(token) < 32 || len(token) > 256 || strings.ContainsAny(token, "\r\n\t ") {
 		return nil, errors.New("owner token must contain 32–256 non-whitespace characters")
 	}
-	g := &Gateway{store: s, registry: r, token: token, web: web, agents: hub, devices: devices}
+	g := &Gateway{store: s, registry: r, token: token, web: web, agents: hub, devices: devices, hosts: hosts, remoteHost: remoteHost}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", g.health)
+	m.HandleFunc("GET /api/v1/host", g.anyAuth(g.hostInfo))
+	m.HandleFunc("GET /api/v1/agents", g.anyAuth(g.hostAgents))
+	m.HandleFunc("GET /api/v1/agents/{engine}/sessions", g.anyAuth(g.nativeCatalog))
+	m.HandleFunc("POST /api/v1/session-connections", g.anyAuth(g.connectNative))
+	m.HandleFunc("GET /api/v1/session-connections/{cid}/snapshot", g.anyAuth(g.connectionSnapshot))
+	m.HandleFunc("GET /api/v1/session-connections/{cid}/events", g.anyAuth(g.connectionEvents))
+	m.HandleFunc("GET /api/v1/session-connections/{cid}/history", g.anyAuth(g.connectionHistory))
+	m.HandleFunc("GET /api/v1/session-connections/{cid}/requests/{rid}", g.anyAuth(g.connectionReceipt))
+	m.HandleFunc("POST /api/v1/session-connections/{cid}/heartbeat", g.anyAuth(g.connectionHeartbeat))
+	m.HandleFunc("POST /api/v1/session-connections/{cid}/release", g.anyAuth(g.connectionRelease))
+	m.HandleFunc("POST /api/v1/session-connections/{cid}/messages", g.anyAuth(g.connectionSend))
+	m.HandleFunc("POST /api/v1/session-connections/{cid}/resume", g.anyAuth(g.connectionResume))
+	m.HandleFunc("POST /api/v1/session-connections/{cid}/interrupt", g.anyAuth(g.connectionInterrupt))
+	m.HandleFunc("POST /api/v1/session-connections/{cid}/stream-ticket", g.anyAuth(g.socketTicket))
+	m.HandleFunc("GET /api/v1/session-connections/{cid}/stream", g.socketEvents)
+
 	m.HandleFunc("GET /api/v1/device-targets", g.authorize(g.deviceTargets))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/device/connect", g.authorize(g.deviceConnect))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/device/heartbeat", g.authorize(g.deviceHeartbeat))
@@ -81,7 +103,7 @@ func NewWithDevices(s *session.Store, r *plugin.Registry, token, web string, hub
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' "+strings.Replace(requestOrigin(r), "http", "ws", 1)+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-		if !loopbackHost(r.Host) {
+		if !loopbackHost(r.Host) && (g.remoteHost == "" || r.Host != g.remoteHost || r.TLS == nil) {
 			writeError(w, 403, "invalid_host")
 			return
 		}
