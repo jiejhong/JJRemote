@@ -48,7 +48,7 @@ func (s *Store) RegisterAgent(ctx context.Context, sid, label string, b agent.Na
 	if e != nil {
 		return agent.Binding{}, ErrInvalid
 	}
-	if ((b.Engine != "codex" || b.ProfileRef != "jjremote-codex") && (b.Engine != "opencode" || b.ProfileRef != "jjremote-opencode")) || b.ThreadID == "" || b.Cwd == "" || b.CLIVersion == "" {
+	if ((b.Engine != "codex" || b.ProfileRef != "jjremote-codex") && (b.Engine != "opencode" || b.ProfileRef != "jjremote-opencode") && (b.Engine != "claude" || b.ProfileRef != "jjremote-claude")) || b.ThreadID == "" || b.Cwd == "" || b.CLIVersion == "" {
 		return agent.Binding{}, ErrInvalid
 	}
 	id, e := identifier()

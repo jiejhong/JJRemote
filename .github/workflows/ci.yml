@@ -107,6 +107,34 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then gateway=bin/jjremote.exe; else gateway=bin/jjremote; fi
           python tests/native_opencode_probe.py --opencode "$JJREMOTE_OPENCODE_BIN" --gateway "$gateway" --web web/dist
+      - name: Fetch pinned native Claude Code CLI (isolated official npm artifact)
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/jjremote-claude-fixture"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            root="$(cygpath -u "$RUNNER_TEMP")/jjremote-claude-fixture"
+            package=@anthropic-ai/claude-code-win32-x64@2.1.353
+            name=claude.exe
+          else
+            package=@anthropic-ai/claude-code-linux-x64@2.1.353
+            name=claude
+          fi
+          mkdir -p "$root"
+          npm pack "$package" --registry=https://registry.npmjs.org --pack-destination "$root" --silent
+          archive="$(find "$root" -maxdepth 1 -name '*.tgz' -print -quit)"
+          test -n "$archive"
+          tar -xzf "$archive" -C "$root"
+          binary="$(find "$root/package" -type f -name "$name" -print -quit)"
+          test -n "$binary"
+          "$binary" --version
+          if [ "$RUNNER_OS" = "Windows" ]; then binary="$(cygpath -w "$binary")"; fi
+          echo "JJREMOTE_CLAUDE_BIN=$binary" >> "$GITHUB_ENV"
+      - name: Actual native Claude Code API and attachment acceptance
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then gateway=bin/jjremote.exe; else gateway=bin/jjremote; fi
+          python tests/native_claude_probe.py --claude "$JJREMOTE_CLAUDE_BIN" --gateway "$gateway" --web web/dist
       - name: Real browser acceptance
         working-directory: web
         run: npm run test:e2e

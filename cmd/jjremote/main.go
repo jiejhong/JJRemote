@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jiejhong/JJRemote/internal/agent"
+	"github.com/jiejhong/JJRemote/internal/agent/claude"
 	"github.com/jiejhong/JJRemote/internal/agent/codex"
 	"github.com/jiejhong/JJRemote/internal/agent/opencode"
 	"github.com/jiejhong/JJRemote/internal/agenthub"
@@ -33,11 +34,14 @@ func main() {
 	}
 }
 func run() error {
-	var addr, data, web, codexBin, ocBin, ocProvider, ocModel string
+	var addr, data, web, codexBin, ocBin, ocProvider, ocModel, claudeBin, claudeProvider, claudeModel string
 	flag.StringVar(&addr, "addr", "127.0.0.1:8314", "literal loopback listen address")
 	flag.StringVar(&data, "data", ".jjremote", "private data directory")
 	flag.StringVar(&web, "web", "web/dist", "built web assets directory")
 	flag.StringVar(&codexBin, "codex-bin", "", "absolute supported Codex CLI binary; optional dedicated native agent")
+	flag.StringVar(&claudeBin, "claude-bin", "", "absolute Claude Code 2.1.353 executable")
+	flag.StringVar(&claudeProvider, "claude-provider", "", "explicit loopback Anthropic-compatible endpoint")
+	flag.StringVar(&claudeModel, "claude-model", "", "explicit local model ID")
 	flag.StringVar(&ocBin, "opencode-bin", "", "absolute OpenCode 2.0.29 native binary")
 	flag.StringVar(&ocProvider, "opencode-provider", "", "explicit loopback OpenAI-compatible /v1 endpoint (no ambient credentials)")
 	flag.StringVar(&ocModel, "opencode-model", "", "explicit local provider model ID")
@@ -106,6 +110,16 @@ func run() error {
 			return err
 		}
 		adapters = append(adapters, oc)
+	}
+	if claudeBin != "" {
+		ca, err := claude.New(claudeBin, filepath.Join(a, "claude-profile"), claudeProvider, claudeModel)
+		if err != nil {
+			for _, x := range adapters {
+				x.Close()
+			}
+			return err
+		}
+		adapters = append(adapters, ca)
 	}
 	if len(adapters) > 0 {
 		hub, e = agenthub.New(store, adapters[0], filepath.Join(a, "agent-workspaces"), adapters[1:]...)
