@@ -53,3 +53,23 @@ db.commit();db.close()`,path.join(profile,'state_5.sqlite'),a,b]);
   for(const [i,[w,h]] of [[320,720],[390,844],[414,896]].entries())await run(browser,w,h,60+3*i);
  }finally{if(child.exitCode===null&&child.signalCode===null){const done=once(child,'exit');child.kill('SIGTERM');await done}await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:200})}
 });
+
+test('native paginated recent window and load earlier preserve mobile position',async({browser})=>{
+ const root=await realpath(await mkdtemp(path.join(tmpdir(),'jjremote-paged-recent-')));const profile=path.join(root,'codex'),data=path.join(root,'data');await mkdir(profile);await mkdir(data,{mode:0o700});
+ execFileSync(process.platform==='win32'?'python':'python3',['-c',`import sqlite3,sys,json
+state=sqlite3.connect(sys.argv[1]);state.execute("create table threads(id text,title text,cwd text,updated_at_ms integer,archived integer)");state.execute("insert into threads values(?,?,?,?,?)",(sys.argv[3],'Paged synthetic','/fixture',1700000000000,0));state.commit();state.close()
+h=sqlite3.connect(sys.argv[2]);h.execute("create table thread_items(thread_id text,turn_id text,item_id text,rollout_ordinal integer,updated_at_ordinal integer,item_type text,item_json text)")
+for i in range(1,151):
+ item='item-'+str(i); h.execute("insert into thread_items values(?,?,?,?,?,?,?)",(sys.argv[3],'turn',item,i,i,'agentMessage',json.dumps({'type':'agentMessage','id':item,'text':'PAGE-%03d '%i+'synthetic conversation fixture '*9})))
+h.commit();h.close()`,path.join(profile,'state_5.sqlite'),path.join(profile,'thread_history_1.sqlite'),a]);
+ const cfg=path.join(root,'profiles.json');await writeFile(cfg,JSON.stringify({profiles:[{id:'existing-codex',engine:'codex',label:'已有会话',path:profile}]}),{mode:0o600});
+ const child=spawn(process.env.JJREMOTE_BIN||path.join(repo,'bin',process.platform==='win32'?'jjremote.exe':'jjremote'),['-addr','127.0.0.1:0','-data',data,'-web',path.join(repo,'web','dist'),'-existing-profile-config',cfg],{cwd:repo,stdio:['ignore','pipe','pipe'],windowsHide:true});
+ try{
+  const base=await new Promise<string>((resolve,reject)=>{let out='';const t=setTimeout(()=>reject(Error('startup')),20000);child.stdout!.on('data',v=>{out+=v;const m=out.match(/http:\/\/127\.0\.0\.1:\d+/);if(m){clearTimeout(t);resolve(m[0])}});child.once('error',e=>{clearTimeout(t);reject(e)});child.stderr!.resume()});
+  const token=(await readFile(path.join(data,'owner-token'),'utf8')).trim();const context=await browser.newContext({...devices['iPhone 13'],viewport:{width:390,height:844},deviceScaleFactor:1,reducedMotion:'reduce'});try{
+   const p=await context.newPage();await p.goto(base);await p.getByLabel('Owner token').fill(token);await p.getByRole('button',{name:'连接工作台'}).click();await p.getByRole('button',{name:'会话目录'}).click();await p.getByTestId('native-entry').getByRole('button',{name:'旁观连接'}).click();const rows=p.getByTestId('external-history-item'),transcript=p.locator('.conversation-transcript');
+   await expect(rows).toHaveCount(100);await expect(rows.first()).toContainText('PAGE-051');await expect(rows.last()).toContainText('PAGE-150');const bottom=()=>transcript.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);await expect.poll(bottom).toBeLessThan(4);
+   await transcript.evaluate(el=>{el.scrollTop=0;el.dispatchEvent(new Event('scroll'))});const first=p.getByTestId('external-history-item').filter({hasText:'PAGE-051'});const y=async()=>first.evaluate(el=>el.getBoundingClientRect().top);const before=await y();await p.getByRole('button',{name:'加载更早消息'}).click();await expect(rows).toHaveCount(150);await expect(rows.first()).toContainText('PAGE-001');await expect(rows.last()).toContainText('PAGE-150');await expect.poll(async()=>Math.abs((await y())-before)).toBeLessThan(20);await p.getByRole('button',{name:'回到最新'}).click();await expect.poll(bottom).toBeLessThan(4);await expect(rows.last()).toBeInViewport({ratio:.5});
+  }finally{await context.close()}
+ }finally{if(child.exitCode===null&&child.signalCode===null){const done=once(child,'exit');child.kill('SIGTERM');await done}await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100})}
+});
