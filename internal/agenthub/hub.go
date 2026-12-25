@@ -396,10 +396,28 @@ func (h *Hub) Interrupt(ctx context.Context, sid, bid, rid string) error {
 	if v.Status == "interrupting" {
 		return nil
 	}
+	// The native transport may lose the completion acknowledgement after the
+	// interrupt was accepted. A retry must not send it again or claim completion.
+	if v.Status == "uncertain" && v.NativeTurnID != "" {
+		requested, err := h.store.InterruptRequested(ctx, b, rid, v.NativeTurnID)
+		if err != nil {
+			return err
+		}
+		if requested {
+			return nil
+		}
+	}
 	if v.Status != "running" || v.NativeTurnID == "" {
 		return session.ErrConflict
 	}
 	if e = h.change(b, rid, v.NativeTurnID, "interrupting", "agent.interrupt.requested", "", "", ""); e != nil {
+		// The native turn can complete between the read and transaction.
+		if e == session.ErrConflict {
+			current, err := h.store.AgentRequest(ctx, sid, bid, rid)
+			if err == nil && terminal(current.Status) {
+				return nil
+			}
+		}
 		return e
 	}
 	if e = a.Interrupt(ctx, b.NativeBinding, v.NativeTurnID); e != nil {
