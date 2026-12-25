@@ -158,6 +158,7 @@ function App(){
     </article>
   }
   return <div className="app">
+    {location.protocol==="http:"&&!["localhost","127.0.0.1","[::1]"].includes(location.hostname)&&<p data-testid="dev-http-warning" role="note" className="error">仅 Tailscale 调试 HTTP：浏览器未启用 TLS，不用于生产或非受信设备。</p>}
     <header className="topbar">
       <div className="brand"><span className="brandmark">JJ</span><div><h1>JJRemote</h1><p>研发工作台 / Workbench</p></div></div>
       <div className="topright"><span className="pill">PR2 · 本地工作台</span><span className={'connection '+(status==='重连中'?'offline':'')}><i/>{status}</span>{api&&hostInfo?.principal.role==="owner"&&<button onClick={()=>setHostView(v=>!v)}>{hostView?"返回工作台":"主机 / 原生会话"}</button>}{api&&<button onClick={disconnected}>退出</button>}</div>

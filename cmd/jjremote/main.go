@@ -56,6 +56,7 @@ func run() error {
 	flag.StringVar(&n2nHost, "n2n-host", "", "explicit N2N Host header (requires TLS and exact interface/CIDR)")
 	flag.StringVar(&n2nInterface, "n2n-interface", "", "exact existing N2N overlay interface name")
 	flag.StringVar(&n2nCIDR, "n2n-cidr", "", "explicit existing N2N IPv4 overlay network /24 to /30")
+	devTSHTTP := flag.Bool("dev-ts-http", false, "development only: direct literal Tailscale IP HTTP, no TLS or proxy")
 	flag.Parse()
 	if (tlsCert == "") != (tlsKey == "") {
 		return errors.New("both TLS flags required")
@@ -64,7 +65,7 @@ func run() error {
 	var peerCIDR *net.IPNet
 	var overlayCheck func() error
 	if n2nHost != "" || n2nInterface != "" || n2nCIDR != "" {
-		if tsHost != "" || n2nHost == "" || n2nInterface == "" || n2nCIDR == "" {
+		if *devTSHTTP || tsHost != "" || n2nHost == "" || n2nInterface == "" || n2nCIDR == "" {
 			return errors.New("N2N requires all explicit flags and is mutually exclusive with Tailscale")
 		}
 		network, err := gateway.ValidateN2NAddr(addr, n2nHost, n2nInterface, n2nCIDR, tlsCert != "")
@@ -77,6 +78,15 @@ func run() error {
 			_, e := gateway.ValidateN2NAddr(addr, n2nHost, n2nInterface, n2nCIDR, tlsCert != "")
 			return e
 		}
+	} else if *devTSHTTP {
+		if tsHost == "" {
+			return errors.New("dev-ts-http requires exact -ts-host")
+		}
+		check, err := gateway.ValidateDevTailnetAddr(addr, tsHost, tlsCert != "")
+		if err != nil {
+			return err
+		}
+		overlayCheck = check
 	} else if tsHost != "" {
 		if err := gateway.ValidateTailnetAddr(addr, tsHost, tlsCert != ""); err != nil {
 			return err
@@ -189,9 +199,12 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	h, e := gateway.NewWithOverlay(store, reg, token, web, hub, devices, hostService, remoteHost, peerCIDR, overlayCheck)
+	h, e := gateway.NewWithOverlayMode(store, reg, token, web, hub, devices, hostService, remoteHost, peerCIDR, overlayCheck, *devTSHTTP)
 	if e != nil {
 		return e
+	}
+	if *devTSHTTP {
+		fmt.Fprintln(os.Stderr, "WARNING: direct Tailnet development HTTP only; no browser TLS. Do not use for production.")
 	}
 	ln, e := net.Listen("tcp", addr)
 	if e != nil {

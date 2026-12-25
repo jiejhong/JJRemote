@@ -1,3 +1,4 @@
+import {secureRequestID} from './uuid';
 import type { HostInfo,EngineInfo,NativeEntry,NativePage,NativeConnection,NativeConnectResult,DeviceTarget,DeviceLease,DeviceReceipt,DeviceLogPage,AgentBinding, AgentRequest, NativeHistoryPage, EventPage, LabSession, Manifest, PanelContext, PanelInstance, PanelSDK, Snapshot } from './types';
 
 export class APIError extends Error {
@@ -6,7 +7,7 @@ export class APIError extends Error {
 
 export class WorkbenchAPI {
   constructor(private readonly token: string) {}
- private connections=new Map<string,NativeConnection>();private connectionListeners=new Map<string,Set<(value:NativeConnection|undefined)=>void>>();private clientID=crypto.randomUUID();private host?:HostInfo;
+ private connections=new Map<string,NativeConnection>();private connectionListeners=new Map<string,Set<(value:NativeConnection|undefined)=>void>>();private clientID=secureRequestID();private host?:HostInfo;
   private async request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal,extra:Record<string,string>={}): Promise<T> {
     const response=await fetch('/api/v1'+path, {
       method, headers:{Authorization:'Bearer '+this.token,...(body!==undefined?{'Content-Type':'application/json'}:{}),...extra},

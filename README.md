@@ -130,3 +130,28 @@ See [Host / Native Session browser and scoped leases](docs/verification/pr7-host
 ## PR9 现有 N2N 私网
 
 Tailscale 优先；已有 N2N 的用户可显式选择 N2N。详见 [N2N 静态接口配置与安全验收边界](docs/verification/pr9-n2n-overlay.md)。此功能不安装 N2N、不分配 IP、不修改路由，不开放共享公司网进行测试。
+
+## PR10 Tailscale 远程启动（生产 HTTPS / 临时调试 HTTP）
+
+默认 `./bin/jjremote` 只绑定 `127.0.0.1:8314`，从另一台电脑访问 TS IP 不会自动生效。确保两端已经加入用户授权的 Tailnet，且 Gateway 尚未占用端口。以下 macOS 命令在项目根目录执行（已按上文构建；Linux 可改 data 路径）。
+
+**正常远程（推荐）：HTTPS，证书与客户端验证不可省略。** 证书 SAN 需包含 TS IP（或已明确配置的 DNS 名称），客户端必须信任签发 CA。使用已存在的证书和配套私钥，私钥仅留在主机；下列证书路径为占位，请改成自己的真实路径。
+
+    TS_IP="$(tailscale ip -4)"
+    CERT="$HOME/.config/jjremote/tls/server.pem"
+    KEY="$HOME/.config/jjremote/tls/server-key.pem"
+    DATA="$HOME/Library/Application Support/JJRemote"
+    test -n "$TS_IP" && test -r "$CERT" && test -r "$KEY" && \
+      ./bin/jjremote -addr "$TS_IP:8314" -ts-host "$TS_IP:8314" \
+        -tls-cert "$CERT" -tls-key "$KEY" -data "$DATA"
+
+另一台已入网电脑访问 `https://<TS_IP>:8314`，不要跳过 TLS 或用 curl -k。若尚未配置证书，先用本地 loopback 或下面明确短期开发模式，不能冒充生产 TLS。
+
+**仅临时 Tailscale 调试（无需 IP TLS 证书）**：用户明确选择 `-dev-ts-http` 后，Gateway 只接受本机唯一真实分配的 Tailscale literal IP、完全相同的 Host/IP 端口和 TS 直接来源。必须同时传入 `-addr`、`-ts-host`，禁止 DNS Host、wildcard、公网、反向代理和与 N2N/TLS 混用；默认与生产模式没有变化。浏览器端仍为 HTTP（没有浏览器 TLS），只用于本人受控设备的短期测试，勿在共享、不信任网络传输敏感信息。
+
+    TS_IP="$(tailscale ip -4)"
+    DATA="$HOME/Library/Application Support/JJRemote"
+    test -n "$TS_IP" && ./bin/jjremote -addr "$TS_IP:8314" \
+      -ts-host "$TS_IP:8314" -dev-ts-http -data "$DATA"
+
+访问 `http://<TS_IP>:8314`，确认页面标注调试 HTTP，再在自己的本机读取 data/owner-token 登录，勿共享或发送 token。默认不加载个人 CLI/profile，也不会自动连接实际硬件。调试结束 Ctrl+C；不要设置自启。Windows 使用相同参数，例如 `$ip=(tailscale ip -4).Trim()` 和 `.\bin\jjremote.exe -addr "${ip}:8314" -ts-host "${ip}:8314" -dev-ts-http -data "$env:LOCALAPPDATA\JJRemote"`。N2N 一律保留 TLS，见 PR9；此开发例外不适用于 N2N 或生产。

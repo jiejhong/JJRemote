@@ -35,6 +35,7 @@ type Gateway struct {
 	remoteHost   string
 	peerCIDR     *net.IPNet
 	overlayCheck func() error
+	devTSHTTP    bool
 	socket       socketState
 	handler      http.Handler
 }
@@ -56,13 +57,23 @@ func NewWithHost(s *session.Store, r *plugin.Registry, token, web string, hub *a
 // peerCIDR is only set for an explicitly validated N2N overlay. HTTP requests
 // and WSS upgrades use the direct transport peer, never proxy headers.
 func NewWithOverlay(s *session.Store, r *plugin.Registry, token, web string, hub *agenthub.Hub, devices *device.Manager, hosts *host.Service, remoteHost string, peerCIDR *net.IPNet, overlayCheck func() error) (http.Handler, error) {
+	return NewWithOverlayMode(s, r, token, web, hub, devices, hosts, remoteHost, peerCIDR, overlayCheck, false)
+}
+
+func NewWithOverlayMode(s *session.Store, r *plugin.Registry, token, web string, hub *agenthub.Hub, devices *device.Manager, hosts *host.Service, remoteHost string, peerCIDR *net.IPNet, overlayCheck func() error, devTSHTTP bool) (http.Handler, error) {
+	if devTSHTTP {
+		h, _, e := net.SplitHostPort(remoteHost)
+		if e != nil || !isTailnetIP(net.ParseIP(h)) || peerCIDR != nil || overlayCheck == nil {
+			return nil, errors.New("dev-ts-http requires verified exact Tailnet interface and literal Host")
+		}
+	}
 	if peerCIDR != nil && remoteHost == "" {
 		return nil, errors.New("overlay peer policy requires exact remote Host")
 	}
 	if len(token) < 32 || len(token) > 256 || strings.ContainsAny(token, "\r\n\t ") {
 		return nil, errors.New("owner token must contain 32–256 non-whitespace characters")
 	}
-	g := &Gateway{store: s, registry: r, token: token, web: web, agents: hub, devices: devices, hosts: hosts, remoteHost: remoteHost, peerCIDR: peerCIDR, overlayCheck: overlayCheck}
+	g := &Gateway{store: s, registry: r, token: token, web: web, agents: hub, devices: devices, hosts: hosts, remoteHost: remoteHost, peerCIDR: peerCIDR, overlayCheck: overlayCheck, devTSHTTP: devTSHTTP}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", g.health)
 	m.HandleFunc("GET /api/v1/host", g.anyAuth(g.hostInfo))
@@ -113,9 +124,17 @@ func NewWithOverlay(s *session.Store, r *plugin.Registry, token, web string, hub
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if (g.remoteHost == "" && !loopbackHost(r.Host)) || (g.remoteHost != "" && (r.Host != g.remoteHost || r.TLS == nil)) {
+		if (g.remoteHost == "" && !loopbackHost(r.Host)) || (g.remoteHost != "" && (r.Host != g.remoteHost || (!g.devTSHTTP && r.TLS == nil) || (g.devTSHTTP && r.TLS != nil))) {
 			writeError(w, 403, "invalid_host")
 			return
+		}
+		if g.devTSHTTP {
+			peer, _, e := net.SplitHostPort(r.RemoteAddr)
+			if e != nil || !isTailnetIP(net.ParseIP(peer)) || r.URL.IsAbs() || hasProxyHeaders(r) {
+				writeError(w, 403, "invalid_dev_tailnet_peer")
+				return
+			}
+			w.Header().Set("X-JJRemote-Transport", "dev-ts-http")
 		}
 		if g.peerCIDR != nil {
 			peer, _, e := net.SplitHostPort(r.RemoteAddr)
@@ -412,3 +431,14 @@ func (g *Gateway) static(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) { g.handler.ServeHTTP(w, r) }
+
+// Dev HTTP has no reverse-proxy mode. Use only the direct TS transport peer.
+func hasProxyHeaders(r *http.Request) bool {
+	for key := range r.Header {
+		k := strings.ToLower(key)
+		if k == "forwarded" || k == "via" || k == "x-real-ip" || strings.HasPrefix(k, "x-forwarded-") {
+			return true
+		}
+	}
+	return false
+}

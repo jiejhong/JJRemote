@@ -1,3 +1,4 @@
+import {secureRequestID} from '../sdk/uuid';
 import {useEffect,useRef,useState} from 'react';
 import type {PanelProps} from './registry';
 import type {DeviceLease,DeviceLog} from '../sdk/types';
@@ -35,7 +36,7 @@ export function DevicePanel({panel,deviceState,deviceApi,busy,onInvoke}:PanelPro
   else if(hex){const s=text.replace(/\s+/g,'');if(!s||s.length%2||!/^[0-9a-f]+$/i.test(s)){setNotice('请输入完整十六进制字节');return};bytes=Uint8Array.from(s.match(/../g)!,x=>parseInt(x,16))}
   else bytes=new TextEncoder().encode(text+(ending==='lf'?'\n':ending==='crlf'?'\r\n':ending==='cr'?'\r':''));
   if(!bytes.length||bytes.length>1024){setNotice('每次输入限制 1–1024 字节');return}
-  const id=pending||crypto.randomUUID();setPending(id);setCanRetry(false);try{localStorage.setItem(key,id)}catch{}
+  const id=pending||secureRequestID();setPending(id);setCanRetry(false);try{localStorage.setItem(key,id)}catch{}
   void onInvoke(async()=>{const r=await deviceApi.deviceWrite(sid,pid,l.leaseToken,id,encode(bytes));setNotice(r.status==='sent'?'已发送（不代表设备执行成功）':'结果 '+r.status+'；不自动重发');clear();setText('')});
  };
  const load=()=>void onInvoke(async()=>{const p=await deviceApi.deviceLogs(sid,pid,cursor??0);setHistory(old=>cursor===null?p.logs:[...old,...p.logs]);setCursor(p.logs.at(-1)?.seq??p.latestSeq);if(p.earliestSeq>1&&cursor===null)setNotice('历史有保留上限，最早可读序号 '+p.earliestSeq)});
