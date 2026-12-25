@@ -29,6 +29,7 @@ func (g *Gateway) agentBind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
+		Engine         string `json:"engine"`
 		Mode           string `json:"mode"`
 		NativeThreadID string `json:"nativeThreadId"`
 		Label          string `json:"label"`
@@ -36,7 +37,7 @@ func (g *Gateway) agentBind(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	b, e := g.agents.Bind(r.Context(), r.PathValue("sid"), in.Mode, in.NativeThreadID, in.Label)
+	b, e := g.agents.Bind(r.Context(), r.PathValue("sid"), in.Mode, in.NativeThreadID, in.Label, in.Engine)
 	if e != nil {
 		agentError(w, e)
 		return
@@ -110,4 +111,12 @@ func (g *Gateway) agentInterrupt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(204)
+}
+
+func (g *Gateway) agentEngines(w http.ResponseWriter, r *http.Request) {
+	list := []string{}
+	if g.agents != nil {
+		list = g.agents.Engines()
+	}
+	writeJSON(w, 200, list)
 }

@@ -21,6 +21,8 @@ function App(){
   const selectedRef=useRef('');
   const [newTitle,setNewTitle]=useState('');
   const [pluginID,setPluginID]=useState('');
+  const [engines,setEngines]=useState<string[]>([]);
+  const [engine,setEngine]=useState('codex');
   const [nativeMode,setNativeMode]=useState<'create'|'attach'>('create');
   const [nativeID,setNativeID]=useState('');
   const [panelConfig,setPanelConfig]=useState<Record<string,string>>({});
@@ -41,14 +43,14 @@ function App(){
   };
   const disconnected=useCallback(()=>{
     selectedRef.current='';snapRef.current=null;setSnap(null);setSelected('');
-    setAPI(null);setSessions([]);setPlugins([]);setToken('');setStatus('等待登录');
+    setAPI(null);setSessions([]);setPlugins([]);setEngines([]);setToken('');setStatus('等待登录');
   },[]);
   async function login(e:React.FormEvent){
     e.preventDefault();if(busyRef.current||!token.trim())return;
     busyRef.current=true;setBusy(true);setError('');
     const client=new WorkbenchAPI(token.trim());
     try{
-      const [list,manifest]=await Promise.all([client.sessions(),client.plugins()]);
+      const [list,manifest,availableEngines]=await Promise.all([client.sessions(),client.plugins(),client.engines()]);setEngines(availableEngines);setEngine(availableEngines[0]||"codex");
       setSessions(list);setPlugins(manifest);setPluginID(manifest.find(m=>registration(m))?.id??'');setPanelConfig({});setAPI(client);setToken('');setStatus('已连接');
       let previous='';try{previous=localStorage.getItem('jjremote.selected')||''}catch{/* no storage */}
       select(list.some(x=>x.id===previous)?previous:list[0]?.id??'');
@@ -149,11 +151,11 @@ function App(){
         {error&&<div className="error" role="alert">{error}<button onClick={()=>setError('')} aria-label="清除错误">×</button></div>}
         {snap?<><section className="work-head"><div><div className="eyebrow">SESSION / {snap.session.id.slice(0,8)}</div><h2>{snap.session.title}</h2><p>{active.length} 个打开面板 · 事件序号 <span data-testid="event-seq">{snap.session.seq}</span></p></div>
           <div className="toolbar"><button className={snap.session.columns===1?'selected':''} disabled={busy} onClick={()=>void saveLayout(active.map(p=>p.id),1)}>单列</button><button className={snap.session.columns===2?'selected':''} disabled={busy} onClick={()=>void saveLayout(active.map(p=>p.id),2)}>分屏</button></div></section>
-          <form className="add" onSubmit={e=>{e.preventDefault();if(!selectedPlugin||!selectedRegistration)return;void mutate(async()=>{const config=Object.fromEntries(selectedRegistration.fields.flatMap(f=>panelConfig[f.key]?.trim()?[[f.key,panelConfig[f.key]!.trim()]]:[]));if(selectedRegistration.native){await api.bindAgent(snap.session.id,nativeMode,nativeMode==='attach'?nativeID.trim():'',String(config.label||''));setNativeID('')}else await api.addPanel(snap.session.id,selectedPlugin.id,config);setPanelConfig({})})}}>
+          <form className="add" onSubmit={e=>{e.preventDefault();if(!selectedPlugin||!selectedRegistration)return;void mutate(async()=>{const config=Object.fromEntries(selectedRegistration.fields.flatMap(f=>panelConfig[f.key]?.trim()?[[f.key,panelConfig[f.key]!.trim()]]:[]));if(selectedRegistration.native){await api.bindAgent(snap.session.id,nativeMode,nativeMode==='attach'?nativeID.trim():'',String(config.label||''),engine);setNativeID('')}else await api.addPanel(snap.session.id,selectedPlugin.id,config);setPanelConfig({})})}}>
             {available.length>1&&<select aria-label="选择插件" value={pluginID} disabled={busy} onChange={e=>{setPluginID(e.target.value);setPanelConfig({});setNativeMode("create");setNativeID("")}}>{available.map(m=><option key={m.id} value={m.id}>{m.title}</option>)}</select>}
             {selectedRegistration?.fields.map(f=><input key={f.key} aria-label={f.label} maxLength={f.maxLength} value={panelConfig[f.key]||''} onChange={e=>setPanelConfig(old=>({...old,[f.key]:e.target.value}))} placeholder={f.placeholder}/>)}
-            {selectedRegistration?.native&&<><select aria-label="原生绑定方式" value={nativeMode} onChange={e=>setNativeMode(e.target.value==="attach"?"attach":"create")}><option value="create">创建新原生线程</option><option value="attach">绑定已有专用线程</option></select>{nativeMode==="attach"&&<input aria-label="原生线程 ID" placeholder="精确 native UUID" value={nativeID} onChange={e=>setNativeID(e.target.value)}/>}</>}
-            <button className="primary" type="submit" disabled={busy||!selectedPlugin||(selectedRegistration?.native&&nativeMode==="attach"&&!nativeID.trim())}>{selectedRegistration?.native?"＋ 绑定 Codex 原生面板":"＋ 新增模拟面板"}</button>
+            {selectedRegistration?.native&&<>{engines.length>0&&<select aria-label="Engine" value={engine} onChange={e=>{setEngine(e.target.value);setNativeID("")}}>{engines.map(x=><option key={x} value={x}>{x==="codex"?"Codex":"OpenCode"}</option>)}</select>}<select aria-label="原生绑定方式" value={nativeMode} onChange={e=>setNativeMode(e.target.value==="attach"?"attach":"create")}><option value="create">创建新原生线程</option><option value="attach">绑定已有专用线程</option></select>{nativeMode==="attach"&&<input aria-label="原生线程 ID" placeholder="精确 native ID" value={nativeID} onChange={e=>setNativeID(e.target.value)}/>}</>}
+            <button className="primary" type="submit" disabled={busy||!selectedPlugin||(selectedRegistration?.native&&nativeMode==="attach"&&!nativeID.trim())}>{selectedRegistration?.native?"＋ 绑定 "+(engine==="codex"?"Codex":"OpenCode")+" 原生面板":"＋ 新增模拟面板"}</button>
           </form>
           {active.length?<div className={'grid cols-'+snap.session.columns} data-testid="panel-grid">{active.map(renderPanel)}</div>:<div className="empty"><span>＋</span><h3>创建你的第一个面板</h3><p>试用模拟回显，多实例和布局将持久保存。</p></div>}
           {closed.length>0&&<section className="closed"><h3>已关闭面板</h3>{closed.map(p=><button className="restore" key={p.id} disabled={busy} onClick={()=>void mutate(()=>api.closed(p.sessionId,p.id,false))}>↻ 重开 {p.config.label||p.pluginId}</button>)}</section>}

@@ -78,3 +78,9 @@ PR1 已实现本地模拟工作台，可实际新增面板、拖动布局、关�
 ## PR2 Codex 原生工作台（Draft）
 
 PR2 已增加真实 Codex App Server 对话面板，仅显式启用专用 CLI / Profile 时显示。支持创建及绑定同工作区原生 thread UUID、历史、增量文字、同 ID 恢复和中断；不使用个人历史、不自动批准权限请求。运行、安全范围、API 和验收详见 [PR2 原生 Codex 契约](docs/pr2-codex.md)。PR1 模拟插件仍可独立运行；真实托管模型、其他 Agent、设备、TS 远程、视频尚未验收。
+## PR3: OpenCode native chat
+
+OpenCode 2.0.29 is an opt-in second engine in the same Agent chat panel.
+Pass an absolute `-opencode-bin`, explicit loopback `-opencode-provider http://127.0.0.1:PORT/v1` and `-opencode-model MODEL`.
+Use a separate private JJRemote data directory. No ambient user profile or model credentials are loaded.
+See [native OpenCode setup and boundaries](docs/pr3-opencode.md) and [real-process verification](docs/verification/pr3-native-opencode.md).

@@ -11,7 +11,8 @@ export function AgentChatPanel({panel,binding,agentApi,busy,onInvoke}:PanelProps
  const [cursor,setCursor]=useState('');
  const [historyLoaded,setHistoryLoaded]=useState(false);
  const [historyError,setHistoryError]=useState('');
- if(!binding||!agentApi)return <div className="preview-box">原生绑定不存在或当前 Gateway 未启用 Codex，未创建替代会话。</div>;
+ if(!binding||!agentApi)return <div className="preview-box">原生绑定不存在或当前 Gateway 未启用 Agent，未创建替代会话。</div>;
+ const engineLabel=binding.engine==="opencode"?"OpenCode":"Codex";
  const active=binding.requests.find(r=>liveStatuses.has(r.status));
  const send=()=>{
   if(!text.trim()||busy||active)return;
@@ -28,24 +29,24 @@ export function AgentChatPanel({panel,binding,agentApi,busy,onInvoke}:PanelProps
   }catch{setHistoryError('无法读取原生历史：请确认同一专用 Profile 和 native thread ID。')}
  };
  return <div className="native-chat" data-testid="native-chat">
-  <div className="native-meta"><span className="native-pill">原生 Codex</span><span>{binding.cliVersion} · {binding.profileRef}</span><code data-testid="native-thread">{binding.nativeThreadId}</code></div>
+  <div className="native-meta"><span className="native-pill">原生 {engineLabel}</span><span>{binding.cliVersion} · {binding.profileRef}</span><code data-testid="native-thread">{binding.nativeThreadId}</code></div>
   <div className="native-actions">
    <button disabled={busy||Boolean(active&&active.status!=='uncertain')} onClick={()=>void onInvoke(()=>agentApi.resume(binding.sessionId,binding.id))}>恢复原线程</button>
    <button disabled={busy} onClick={()=>void read()}>读取原生历史</button>
    <button disabled={busy||active?.status!=='running'||!active.nativeTurnId} onClick={()=>active&&void onInvoke(()=>agentApi.interrupt(binding.sessionId,binding.id,active.id))}>中断本轮</button>
   </div>
   <div className="transcript" aria-live="polite">
-   {binding.requests.length===0&&<div className="muted">尚无本工作台发送的消息。消息通过原生 app-server，非模拟回复。</div>}
+   {binding.requests.length===0&&<div className="muted">尚无本工作台发送的消息。消息通过原生 Agent，非模拟回复。</div>}
    {binding.requests.map(r=><section className="native-turn" key={r.id} data-testid="native-turn">
     <div className="bubble user"><small>你</small><p>{r.input}</p></div>
-    <div className="bubble assistant"><small>Codex · <span data-testid="native-status">{labels[r.status]||r.status}</span>{r.nativeTurnId&&<code>{r.nativeTurnId}</code>}</small>
+    <div className="bubble assistant"><small>{engineLabel} · <span data-testid="native-status">{labels[r.status]||r.status}</span>{r.nativeTurnId&&<code>{r.nativeTurnId}</code>}</small>
       <p data-testid="native-output">{r.output||'…'}</p>{r.detail&&<span className="muted">{r.detail}</span>}
     </div>
    </section>)}
   </div>
   {active?.status==='uncertain'&&<div className="error">本轮结果未确认，请先恢复原线程；系统不会重复发送。</div>}
   <form onSubmit={e=>{e.preventDefault();send()}} className="native-composer">
-   <label>原生输入<textarea aria-label="原生输入" rows={3} maxLength={8192} value={text} onChange={e=>setText(e.target.value)} placeholder="仅向当前专用 Codex 线程发送" /></label>
+   <label>原生输入<textarea aria-label="原生输入" rows={3} maxLength={8192} value={text} onChange={e=>setText(e.target.value)} placeholder={`仅向当前专用 ${engineLabel} 线程发送`} /></label>
    <button type="submit" className="primary" disabled={busy||!!active||!text.trim()}>发送原生消息</button>
   </form>
   <p className="muted">只读 sandbox · 不自动批准权限请求 · 忙时不追加输入 · 浏览器以事件游标增量恢复。</p>

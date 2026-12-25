@@ -19,6 +19,7 @@ export class WorkbenchAPI {
     return response.status===204 ? undefined as T : await response.json() as T;
   }
   plugins(){return this.request<Manifest[]>('/plugins')}
+  engines(){return this.request<string[]>("/agent-engines")}
   sessions(){return this.request<LabSession[]>('/sessions')}
   create(title:string){return this.request<LabSession>('/sessions','POST',{title})}
   snapshot(sid:string,signal?:AbortSignal){return this.request<Snapshot>('/sessions/'+sid+'/snapshot','GET',undefined,signal)}
@@ -26,7 +27,7 @@ export class WorkbenchAPI {
   addPanel(sid:string,pluginId:string,config:Record<string,unknown>){return this.request<PanelInstance>('/sessions/'+sid+'/panels','POST',{pluginId,config})}
   closed(sid:string,pid:string,closed:boolean){return this.request<void>('/sessions/'+sid+'/panels/'+pid+(closed?'/close':'/reopen'),'POST',{})}
   layout(sid:string,expectedSeq:number,columns:1|2,order:string[]){return this.request<void>('/sessions/'+sid+'/layout','PUT',{expectedSeq,columns,order})}
-  bindAgent(sid:string,mode:'create'|'attach',nativeThreadId:string,label:string){return this.request<AgentBinding>('/sessions/'+sid+'/agents','POST',{mode,nativeThreadId,label})}
+  bindAgent(sid:string,mode:'create'|'attach',nativeThreadId:string,label:string,engine='codex'){return this.request<AgentBinding>('/sessions/'+sid+'/agents','POST',{mode,nativeThreadId,label,engine})}
   send(sid:string,bid:string,requestId:string,text:string){return this.request<AgentRequest>('/sessions/'+sid+'/agents/'+bid+'/messages','POST',{requestId,text})}
   resume(sid:string,bid:string){return this.request<void>('/sessions/'+sid+'/agents/'+bid+'/resume','POST',{})}
   interrupt(sid:string,bid:string,requestId:string){return this.request<void>('/sessions/'+sid+'/agents/'+bid+'/interrupt','POST',{requestId})}

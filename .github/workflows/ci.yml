@@ -13,7 +13,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -80,6 +80,33 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then gateway=bin/jjremote.exe; else gateway=bin/jjremote; fi
           python tests/native_codex_probe.py --codex "$JJREMOTE_CODEX_BIN" --gateway "$gateway" --web web/dist
+      - name: Fetch pinned native OpenCode CLI (isolated official npm artifact)
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/jjremote-opencode-fixture"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            root="$(cygpath -u "$RUNNER_TEMP")/jjremote-opencode-fixture"
+            package=@opencode/cli-windows-x64@2.0.29
+            name=opencode.exe
+          else
+            package=@opencode/cli-linux-x64@2.0.29
+            name=opencode
+          fi
+          mkdir -p "$root"
+          npm pack "$package" --registry=https://registry.npmjs.org --pack-destination "$root" --silent
+          archive="$(find "$root" -maxdepth 1 -name '*.tgz' -print -quit)"
+          test -n "$archive"
+          tar -xzf "$archive" -C "$root"
+          binary="$root/package/bin/$name"
+          "$binary" --version
+          if [ "$RUNNER_OS" = "Windows" ]; then binary="$(cygpath -w "$binary")"; fi
+          echo "JJREMOTE_OPENCODE_BIN=$binary" >> "$GITHUB_ENV"
+      - name: Actual native OpenCode API and attachment acceptance
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then gateway=bin/jjremote.exe; else gateway=bin/jjremote; fi
+          python tests/native_opencode_probe.py --opencode "$JJREMOTE_OPENCODE_BIN" --gateway "$gateway" --web web/dist
       - name: Real browser acceptance
         working-directory: web
         run: npm run test:e2e

@@ -50,6 +50,7 @@ func New(s *session.Store, r *plugin.Registry, token, web string, hubs ...*agent
 	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/reopen", g.authorize(g.reopenPanel))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/invoke", g.authorize(g.invoke))
 	m.HandleFunc("PUT /api/v1/sessions/{sid}/layout", g.authorize(g.layout))
+	m.HandleFunc("GET /api/v1/agent-engines", g.authorize(g.agentEngines))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/agents", g.authorize(g.agentBind))
 	m.HandleFunc("GET /api/v1/sessions/{sid}/agents/{bid}/history", g.authorize(g.agentHistory))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/agents/{bid}/messages", g.authorize(g.agentSend))

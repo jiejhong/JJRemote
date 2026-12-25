@@ -172,11 +172,11 @@ func invokeDemo(_ json.RawMessage, method string, params json.RawMessage) (strin
 
 func AgentEntry() Entry {
 	return Entry{Manifest: Manifest{
-		ID: "agent.chat", Version: "1.0.0", APIVersion: APIVersion, Kind: "panel", Title: "Codex 原生对话", Frontend: "AgentChatPanel", Provider: "native.codex", Capabilities: []string{"agent.read", "agent.send", "agent.interrupt"}, MultiInstance: true, Simulated: false,
+		ID: "agent.chat", Version: "1.0.0", APIVersion: APIVersion, Kind: "panel", Title: "Agent 原生对话", Frontend: "AgentChatPanel", Provider: "native.agent", Capabilities: []string{"agent.read", "agent.send", "agent.interrupt"}, MultiInstance: true, Simulated: false,
 		ConfigSchema: json.RawMessage(`{"type":"object","properties":{"label":{"type":"string","minLength":1,"maxLength":80}},"additionalProperties":false}`),
 	}, Validate: func(raw json.RawMessage) (json.RawMessage, error) {
 		if len(raw) == 0 || string(raw) == "{}" {
-			raw = json.RawMessage(`{"label":"Codex 原生对话"}`)
+			raw = json.RawMessage(`{"label":"Agent 原生对话"}`)
 		}
 		return validateDemo(raw)
 	}}
