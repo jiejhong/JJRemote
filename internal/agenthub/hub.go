@@ -81,6 +81,8 @@ func profileRef(engine string) string {
 	switch engine {
 	case "codex":
 		return "jjremote-codex"
+	case "claude":
+		return "jjremote-claude"
 	case "opencode":
 		return "jjremote-opencode"
 	}
@@ -159,7 +161,9 @@ func (h *Hub) Bind(ctx context.Context, sid, mode, id, label string, engines ...
 		return agent.Binding{}, agent.ErrIdentity
 	}
 	if strings.TrimSpace(label) == "" {
-		if engine == "opencode" {
+		if engine == "claude" {
+			label = "Claude Code native"
+		} else if engine == "opencode" {
 			label = "OpenCode native"
 		} else {
 			label = "Codex native"

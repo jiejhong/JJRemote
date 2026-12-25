@@ -84,3 +84,10 @@ OpenCode 2.0.29 is an opt-in second engine in the same Agent chat panel.
 Pass an absolute `-opencode-bin`, explicit loopback `-opencode-provider http://127.0.0.1:PORT/v1` and `-opencode-model MODEL`.
 Use a separate private JJRemote data directory. No ambient user profile or model credentials are loaded.
 See [native OpenCode setup and boundaries](docs/pr3-opencode.md) and [real-process verification](docs/verification/pr3-native-opencode.md).
+
+## PR4: Claude Code native chat (Draft)
+
+Claude Code 2.1.353 uses a dedicated native stream-json conversation in the same Agent chat panel.
+Opt in with an absolute `-claude-bin`, explicit loopback `-claude-provider http://127.0.0.1:PORT` (no /v1 suffix) and `-claude-model claude-sonnet-4-6`.
+No personal Claude settings or credentials are loaded; use a separate private data directory and an Anthropic-compatible local endpoint.
+See [PR4 Claude Code setup](docs/pr4-claude.md) and [verification](docs/verification/pr4-native-claude.md).
