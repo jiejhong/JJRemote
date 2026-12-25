@@ -49,7 +49,7 @@ export function AgentChatPanel({panel,binding,agentApi,busy,onInvoke}:PanelProps
    <label>原生输入<textarea aria-label="原生输入" rows={3} maxLength={8192} value={text} onChange={e=>setText(e.target.value)} placeholder={`仅向当前专用 ${engineLabel} 线程发送`} /></label>
    <button type="submit" className="primary" disabled={busy||!!active||!text.trim()}>发送原生消息</button>
   </form>
-  <p className="muted">只读 sandbox · 不自动批准权限请求 · 忙时不追加输入 · 浏览器以事件游标增量恢复。</p>
+  <p className="muted">{binding.engine==="opencode"?"对话模式，拒绝工具权限":"只读 sandbox"} · 不自动批准权限请求 · 忙时不追加输入 · 浏览器以事件游标增量恢复。</p>
   {historyError&&<div role="alert" className="error">{historyError}</div>}
   {historyLoaded&&<div className="native-history"><h4>原生历史（最近在前）</h4>
     {history.length===0&&<p className="muted">尚无可读取的持久化历史。</p>}

@@ -19,6 +19,6 @@ Commands:
 python tests/native_opencode_probe.py --opencode /absolute/opencode --gateway bin/jjremote --web web/dist
 ```
 
-Windows actual Edge, Linux API probe; GitHub Actions also runs actual pinned CLI on both OSes and Playwright browser acceptance, alongside original PR1/PR2 tests. Verify current CI run separately.
+Windows actual Edge full suite PASS 3/3, including both configured engines in one Gateway and native Codex + OpenCode panels; Linux API probe PASS on Go 1.23.4 with test/vet/race/build. GitHub Actions also runs actual pinned CLI on both OSes and Playwright browser acceptance, alongside original PR1/PR2 tests. Verify current CI run separately.
 
 Test coverage: native event correlation/rejected foreign inputs and out-of-order durable sequence; deny-all suffix; exact persisted history/terminal state, forbidden tool output; profile config rejection; existing durable request and restart reconciliation tests. Actual fixture user/assistant messages are synthetic. OS sandbox confinement, arbitrary TUI injection, uploaded credentials, and non-fixture model behavior are not accepted.

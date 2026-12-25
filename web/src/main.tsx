@@ -7,7 +7,7 @@ import {contiguous,movePanel} from './shell/layout.mjs';
 import './styles.css';
 
 const labelError=(e:unknown)=>e instanceof APIError
-  ? ({unauthorized:'令牌无效，请重新登录。',invalid_input:'输入无效。',state_conflict:'状态已变化，已尝试刷新，请重试。',unsupported:'当前插件不支持此操作。',not_found:'会话或面板不存在。',native_thread_busy:'原生线程忙，请等待。',native_thread_not_available:'原生线程不存在、身份或工作区不匹配。',native_outcome_uncertain:'原生结果未确认；请恢复原线程，不要重复发送。',native_agent_unavailable:'专用 Codex App Server 不可用。',native_protocol_unsupported:'当前 Codex 版本未验证。'}[e.code]??'请求失败（'+e.status+'）')
+  ? ({unauthorized:'令牌无效，请重新登录。',invalid_input:'输入无效。',state_conflict:'状态已变化，已尝试刷新，请重试。',unsupported:'当前插件不支持此操作。',not_found:'会话或面板不存在。',native_thread_busy:'原生线程忙，请等待。',native_thread_not_available:'原生线程不存在、身份或工作区不匹配。',native_outcome_uncertain:'原生结果未确认；请恢复原线程，不要重复发送。',native_agent_unavailable:'专用 Agent runtime 不可用。',native_protocol_unsupported:'当前 Agent 版本未验证。'}[e.code]??'请求失败（'+e.status+'）')
   : '连接失败，确认本地 Gateway 正在运行。';
 
 function App(){
@@ -145,7 +145,7 @@ function App(){
         <h2>研发 Session</h2><form onSubmit={createSession} className="create"><input aria-label="新 Session 名称" placeholder="新 Session 名称" maxLength={120} value={newTitle} onChange={e=>setNewTitle(e.target.value)}/><button className="primary" type="submit" disabled={busy||!newTitle.trim()}>＋</button></form>
         <nav aria-label="Session 列表">{sessions.map(s=><button className={'session-link '+(selected===s.id?'selected':'')} key={s.id} disabled={busy} onClick={()=>select(s.id)}><span className="session-dot"/><span>{s.title}</span><small>{s.id.slice(0,6)}</small></button>)}</nav>
         {!sessions.length&&<p className="muted">创建第一个研发 Session。</p>}
-        <div className="rail-bottom"><h3>已注册插件</h3>{plugins.map(p=><div className="plugin-entry" key={p.id}><span>{p.title}</span><small>{p.id} · v{p.version}</small><span className={p.simulated?"mock-pill":"native-pill"}>{p.simulated?"模拟":"原生"}</span></div>)}<p>Codex 仅专用 Profile（需显式启用）；其他 Agent、设备、媒体尚未接入。</p></div>
+        <div className="rail-bottom"><h3>已注册插件</h3>{plugins.map(p=><div className="plugin-entry" key={p.id}><span>{p.title}</span><small>{p.id} · v{p.version}</small><span className={p.simulated?"mock-pill":"native-pill"}>{p.simulated?"模拟":"原生"}</span></div>)}<p>Codex / OpenCode 仅专用 Profile（需显式启用）；其他 Agent、设备、媒体尚未接入。</p></div>
       </aside>
       <main className="workbench">
         {error&&<div className="error" role="alert">{error}<button onClick={()=>setError('')} aria-label="清除错误">×</button></div>}
