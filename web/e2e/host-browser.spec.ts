@@ -126,7 +126,7 @@ stream_max_retries = 0
    await login(o1,obs1);await login(o2,obs2);
    for(const p of [page,o1,o2]){
     await expect(p.getByTestId('host-id')).toHaveText(host);
-    await p.locator('.host-card .native-actions button').filter({hasText:/codex/}).click();
+    await p.locator('.host-card .native-actions button').filter({hasText:/codex/i}).click();
     await expect(p.locator('[data-testid="native-entry"][data-native-id="'+a.nativeThreadId+'"]')).toBeVisible();
     await expect(p.locator('[data-testid="native-entry"][data-native-id="'+a.nativeThreadId+'"]')).toContainText('受控交接已登记');
    }

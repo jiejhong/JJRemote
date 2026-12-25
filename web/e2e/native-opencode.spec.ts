@@ -92,6 +92,7 @@ stream_max_retries = 0
    await expect(page.getByRole('heading',{name:title})).toBeVisible();
    await page.getByLabel('选择插件').selectOption('agent.chat');await page.getByLabel('Engine').selectOption('opencode');
    await page.getByRole('button',{name:'绑定 OpenCode 原生面板'}).click();
+   await page.getByTestId('native-technical').locator('summary').click();
    await expect(page.getByTestId('native-thread')).toBeVisible({timeout:40000});
    return (await page.getByTestId('native-thread').textContent())!;
   };

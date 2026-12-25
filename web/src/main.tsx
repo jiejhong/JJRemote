@@ -4,6 +4,7 @@ import {APIError,WorkbenchAPI} from './sdk/api';
 import type {LabSession,Manifest,PanelInstance,Snapshot,DeviceTarget,HostInfo} from './sdk/types';
 import {registration} from './plugins/registry';
 import {HostBrowser} from './plugins/HostBrowser';
+import {ThemeSwitch} from './shell/ThemeSwitch';
 import {movePanel} from './shell/layout.mjs';
 import {acceptSnapshot,applyPage} from './shell/reconcile.mjs';
 import './styles.css';
@@ -19,6 +20,8 @@ function App(){
   const [sessions,setSessions]=useState<LabSession[]>([]);
   const [plugins,setPlugins]=useState<Manifest[]>([]);
   const [selected,setSelected]=useState('');
+  const [mobileRoute,setMobileRoute]=useState<'list'|'workspace'>('list');
+  const [panelTab,setPanelTab]=useState<'chat'|'plugins'>('chat');
   const [snap,setSnap]=useState<Snapshot|null>(null);
   const snapRef=useRef<Snapshot|null>(null);
   const selectedRef=useRef('');
@@ -42,13 +45,14 @@ function App(){
     const next=acceptSnapshot(snapRef.current,value,id);if(next===snapRef.current||!next)return;
     snapRef.current=next;cacheRef.current.set(id,next);if(cacheRef.current.size>16){const oldest=cacheRef.current.keys().next().value;if(oldest&&oldest!==id)cacheRef.current.delete(oldest)};setSnap(next);
   },[]);
-  const select=(id:string)=>{
+  const select=(id:string,open=true)=>{
+    if(open)setMobileRoute('workspace');setPanelTab('chat');
     selectedRef.current=id;setSelected(id);snapRef.current=cacheRef.current.get(id)||null;setSnap(snapRef.current);
     if(id)try{localStorage.setItem('jjremote.selected',id)}catch{/* no storage */}
   };
   const disconnected=useCallback(()=>{
     selectedRef.current='';cacheRef.current.clear();snapRef.current=null;setSnap(null);setSelected('');
-    setAPI(null);setHostInfo(null);setHostView(false);setSessions([]);setPlugins([]);setEngines([]);setDeviceTargets([]);setToken('');setStatus('等待登录');
+    setAPI(null);setHostInfo(null);setHostView(false);setMobileRoute('list');setSessions([]);setPlugins([]);setEngines([]);setDeviceTargets([]);setToken('');setStatus('等待登录');
   },[]);
   async function login(e:React.FormEvent){
     e.preventDefault();if(busyRef.current||!token.trim())return;
@@ -60,7 +64,7 @@ function App(){
  const [list,manifest,availableEngines,targets]=await Promise.all([client.sessions(),client.plugins(),client.engines(),client.deviceTargets()]);setDeviceTargets(targets);setEngines(availableEngines);setEngine(availableEngines[0]||"codex");
       setSessions(list);setPlugins(manifest);setPluginID(manifest.find(m=>registration(m))?.id??'');setPanelConfig({});setAPI(client);setToken('');setStatus('已连接');
       let previous='';try{previous=localStorage.getItem('jjremote.selected')||''}catch{/* no storage */}
-      select(list.some(x=>x.id===previous)?previous:list[0]?.id??'');
+      select(list.some(x=>x.id===previous)?previous:list[0]?.id??'',false);
     }catch(e){setError(labelError(e))}finally{busyRef.current=false;setBusy(false)}
   }
   useEffect(()=>{
@@ -127,6 +131,8 @@ function App(){
   }
   const active=(snap?.panels??[]).filter(p=>!p.closed);
   const closed=(snap?.panels??[]).filter(p=>p.closed);
+  const chats=active.filter(p=>p.pluginId==='agent.chat');
+  const tools=active.filter(p=>p.pluginId!=='agent.chat');
   const available=plugins.filter(m=>registration(m));
   const selectedPlugin=available.find(m=>m.id===pluginID);
   const selectedRegistration=registration(selectedPlugin);
@@ -146,8 +152,8 @@ function App(){
       onDragOver={e=>{if(dragRef.current)e.preventDefault()}} onDrop={e=>{e.preventDefault();const from=dragRef.current;dragRef.current='';setDrag('');if(from)move(from,panel.id)}}>
       <header className="panel-header">
         <span className="drag-handle" draggable={!busy} title="拖动排序" aria-label="拖动排序" onDragStart={e=>{dragRef.current=panel.id;setDrag(panel.id);e.dataTransfer.setData('text/plain',panel.id);e.dataTransfer.effectAllowed='move'}} onDragEnd={()=>{dragRef.current='';setDrag('')}}>⠿</span>
-        <div className="panel-title"><strong>{panel.config.label||manifest?.title||panel.pluginId}</strong><small>{panel.pluginId} · {panel.id.slice(0,8)}</small></div>
-        <span className={manifest?.simulated!==false&&!nativeBinding?"mock-pill":"native-pill"}>{manifest?.simulated!==false&&!nativeBinding?"模拟":"原生"}</span>
+        <div className="panel-title"><strong>{panel.config.label||manifest?.title||panel.pluginId}</strong></div>
+        <span className={(manifest?.simulated!==false&&!nativeBinding)||deviceTargets.some(t=>t.id===deviceState?.targetId&&t.fixture)?"mock-pill":"native-pill"}>{(manifest?.simulated!==false&&!nativeBinding)||deviceTargets.some(t=>t.id===deviceState?.targetId&&t.fixture)?"模拟":"原生"}</span>
         <button className="icon" aria-label="向前移动" title="向前移动" disabled={busy||index===0} onClick={()=>{const prev=active[index-1];if(prev)move(panel.id,prev.id)}}>←</button>
         <button className="icon" aria-label="向后移动" title="向后移动" disabled={busy||index===active.length-1} onClick={()=>{const next=active[index+1];if(next)move(panel.id,next.id)}}>→</button>
         <button className="icon" aria-label="关闭面板" title="关闭面板" disabled={busy} onClick={()=>void mutate(()=>api!.closed(panel.sessionId,panel.id,true))}>×</button>
@@ -160,22 +166,23 @@ function App(){
   return <div className="app">
     {location.protocol==="http:"&&!["localhost","127.0.0.1","[::1]"].includes(location.hostname)&&<p data-testid="dev-http-warning" role="note" className="error">仅 Tailscale 调试 HTTP：浏览器未启用 TLS，不用于生产或非受信设备。</p>}
     <header className="topbar">
-      <div className="brand"><span className="brandmark">JJ</span><div><h1>JJRemote</h1><p>研发工作台 / Workbench</p></div></div>
-      <div className="topright"><span className="pill">PR2 · 本地工作台</span><span className={'connection '+(status==='重连中'?'offline':'')}><i/>{status}</span>{api&&hostInfo?.principal.role==="owner"&&<button onClick={()=>setHostView(v=>!v)}>{hostView?"返回工作台":"主机 / 原生会话"}</button>}{api&&<button onClick={disconnected}>退出</button>}</div>
+      <div className="brand"><span className="brandmark" aria-hidden="true">JJ</span><div><h1>JJRemote</h1><p>研发工作台</p></div></div>
+      <div className="topright"><span className={'connection '+(!api||hostView?'neutral':status==='重连中'?'offline':'')}><i/>{api&&hostView?"主机已认证":status}</span>{api&&hostInfo?.principal.role==="owner"&&<button onClick={()=>setHostView(v=>!v)}>{hostView?"研发工作台":"会话目录"}</button>}{api&&<button className="quiet-button" onClick={disconnected}>退出</button>}<ThemeSwitch/></div>
     </header>
     {!api?<main className="login"><section className="login-card">
-      <div className="eyebrow">LOCAL WORKBENCH</div><h2>进入研发工作台</h2><p>使用本地 Gateway 创建的 owner-token 登录。应用默认监听 loopback。仅启用的本地插件及专用原生 Agent 可用。</p>
+      <div className="eyebrow">JJREMOTE · 本地主机</div><h2>进入研发工作台</h2><p>使用本地 Gateway 创建的 owner-token 登录。应用默认监听 loopback。仅启用的本地插件及专用原生 Agent 可用。</p>
       <form onSubmit={login}><label>Owner token<input type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} required placeholder="粘贴本机令牌"/></label><button className="primary" disabled={busy||!token.trim()} type="submit">连接工作台</button></form>
       {error&&<div role="alert" className="error">{error}</div>}
       <small>令牌仅保留在当前页面内存中，刷新后需要再次登录。</small>
-    </section></main>:hostView&&hostInfo?<HostBrowser api={api!} info={hostInfo}/>:<div className="body">
+    </section></main>:hostView&&hostInfo?<HostBrowser api={api!} info={hostInfo}/>:<div className="body" data-mobile-route={mobileRoute}>
       <aside className="sidebar">
-        <h2>研发 Session</h2><form onSubmit={createSession} className="create"><input aria-label="新 Session 名称" placeholder="新 Session 名称" maxLength={120} value={newTitle} onChange={e=>setNewTitle(e.target.value)}/><button className="primary" type="submit" disabled={busy||!newTitle.trim()}>＋</button></form>
-        <nav aria-label="Session 列表">{sessions.map(s=><button className={'session-link '+(selected===s.id?'selected':'')} key={s.id} disabled={busy} onClick={()=>select(s.id)}><span className="session-dot"/><span>{s.title}</span><small>{s.id.slice(0,6)}</small></button>)}</nav>
+        <div className="sidebar-host"><span className="host-glyph" aria-hidden="true">▣</span><div><small>当前主机</small><strong>{hostInfo?.name||"本地主机"}</strong></div></div><h2>研发会话</h2><form onSubmit={createSession} className="create"><input aria-label="新 Session 名称" placeholder="新 Session 名称" maxLength={120} value={newTitle} onChange={e=>setNewTitle(e.target.value)}/><button className="primary" type="submit" disabled={busy||!newTitle.trim()}>＋</button></form>
+        <nav aria-label="Session 列表">{sessions.map(s=><button className={'session-link '+(selected===s.id?'selected':'')} key={s.id} disabled={busy} onClick={()=>select(s.id)}><span className="session-dot"/><span>{s.title}</span></button>)}</nav>
         {!sessions.length&&<p className="muted">创建第一个研发 Session。</p>}
-        <div className="rail-bottom"><h3>已注册插件</h3>{plugins.map(p=><div className="plugin-entry" key={p.id}><span>{p.title}</span><small>{p.id} · v{p.version}</small><span className={p.simulated?"mock-pill":"native-pill"}>{p.simulated?"模拟":"原生"}</span></div>)}<p>Codex / OpenCode / Claude Code 仅专用 Profile（需显式启用）；其他 Agent、设备、媒体尚未接入。</p></div>
+        <div className="rail-bottom"><details><summary>已注册插件（{plugins.length}）</summary>{plugins.map(p=><div className="plugin-entry" key={p.id}><span>{p.title}</span><small>{p.id} · v{p.version}</small><span className={p.simulated?"mock-pill":"native-pill"}>{p.simulated?"模拟":"原生"}</span></div>)}</details><p>不同主机独立授权。未配置的 Agent 和设备不会被模拟为已连接。</p></div>
       </aside>
       <main className="workbench">
+        <button className="mobile-back" onClick={()=>setMobileRoute('list')}>‹ 返回会话列表</button>
         {error&&<div className="error" role="alert">{error}<button onClick={()=>setError('')} aria-label="清除错误">×</button></div>}
         {snap?<><section className="work-head"><div><div className="eyebrow">SESSION / {snap.session.id.slice(0,8)}</div><h2>{snap.session.title}</h2><p>{active.length} 个打开面板 · 事件序号 <span data-testid="event-seq">{snap.session.seq}</span></p></div>
           <div className="toolbar"><button className={snap.session.columns===1?'selected':''} disabled={busy} onClick={()=>void saveLayout(active.map(p=>p.id),1)}>单列</button><button className={snap.session.columns===2?'selected':''} disabled={busy} onClick={()=>void saveLayout(active.map(p=>p.id),2)}>分屏</button></div></section>
@@ -186,7 +193,7 @@ function App(){
  {selectedRegistration?.native&&<>{engines.length>0&&<select aria-label="Engine" value={engine} onChange={e=>{setEngine(e.target.value);setNativeID("")}}>{engines.map(x=><option key={x} value={x}>{x==="codex"?"Codex":x==="claude"?"Claude Code":"OpenCode"}</option>)}</select>}<select aria-label="原生绑定方式" value={nativeMode} onChange={e=>setNativeMode(e.target.value==="attach"?"attach":"create")}><option value="create">创建新原生线程</option><option value="attach">绑定已有专用线程</option></select>{nativeMode==="attach"&&<input aria-label="原生线程 ID" placeholder="精确 native ID" value={nativeID} onChange={e=>setNativeID(e.target.value)}/>}</>}
             <button className="primary" type="submit" disabled={busy||!selectedPlugin||(selectedRegistration?.device&&!panelConfig.targetId)||(selectedRegistration?.native&&nativeMode==="attach"&&!nativeID.trim())}>{selectedRegistration?.native?"＋ 绑定 "+(engine==="codex"?"Codex":engine==="claude"?"Claude Code":"OpenCode")+" 原生面板":selectedRegistration?.device?"新增设备面板":"＋ 新增模拟面板"}</button>
           </form>
-          {active.length?<div className={'grid cols-'+snap.session.columns} data-testid="panel-grid">{active.map(renderPanel)}</div>:<div className="empty"><span>＋</span><h3>创建你的第一个面板</h3><p>试用模拟回显，多实例和布局将持久保存。</p></div>}
+          {active.length?<><div className="workspace-tabs" role="group" aria-label="工作区视图">{chats.length>0&&<button aria-pressed={panelTab==='chat'} onClick={()=>setPanelTab('chat')}>对话 <small>{chats.length}</small></button>}<button aria-pressed={panelTab==='plugins'||!chats.length} onClick={()=>setPanelTab('plugins')}>插件 <small>{tools.length}</small></button></div><div className={'grid cols-'+snap.session.columns+(chats.length?' split-workspace':'')} data-testid="panel-grid" data-panel-tab={chats.length?panelTab:'plugins'}>{chats.length?<><section className="chat-column" aria-label="原生对话">{chats.map(p=>renderPanel(p,active.indexOf(p)))}</section><aside className="plugin-column" aria-label="插件工作区"><div className="rail-title"><h3>插件</h3><small>{tools.length} 个活动面板</small></div>{tools.length?tools.map(p=>renderPanel(p,active.indexOf(p))):<div className="rail-empty"><strong>尚未添加插件</strong><p>在上方选择可用的设备或模拟面板。</p></div>}</aside></>:active.map(renderPanel)}</div></>:<div className="empty"><span>＋</span><h3>创建你的第一个面板</h3><p>试用模拟回显，多实例和布局将持久保存。</p></div>}
           {closed.length>0&&<section className="closed"><h3>已关闭面板</h3>{closed.map(p=><button className="restore" key={p.id} disabled={busy} onClick={()=>void mutate(()=>api.closed(p.sessionId,p.id,false))}>↻ 重开 {p.config.label||p.pluginId}</button>)}</section>}
           <footer>本地工作台 · 操作自动保存 · 拖动 ⠿ 或使用方向按钮排序 · 手机宽度自动单列</footer>
         </>:<div className="empty"><span>▦</span><h3>{selected?'正在读取 Session…':'未选择 Session'}</h3><p>从左侧创建 Session，添加独立面板。</p></div>}

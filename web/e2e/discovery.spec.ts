@@ -50,7 +50,7 @@ db.commit();db.close()
  await expect(page.getByTestId('native-entry').first()).toContainText('Fixture 115');
  await page.setViewportSize({width:390,height:844});
  const row=page.locator('[data-native-id="'+id(115)+'"]');
- await expect(row.getByRole('button',{name:'调试连接'})).toBeDisabled();
+ await expect(row.locator('button.unavailable-action')).toBeDisabled();await expect(row.locator('button.unavailable-action')).toBeHidden();
  await expect(row.getByRole('button',{name:'旁观连接'})).toBeEnabled();
  await expect(row.getByText(id(115),{exact:true})).toBeHidden();
  await row.getByText('详情',{exact:true}).click();await expect(row.getByText(id(115),{exact:true})).toBeVisible();
