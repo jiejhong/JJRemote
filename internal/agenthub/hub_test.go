@@ -42,7 +42,10 @@ func (*recoveryFixture) Close() {}
 func TestReconcileExactNativeClientIDNeverResubmits(t *testing.T) {
 	ctx := context.Background()
 	r, _ := plugin.Builtins()
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	s, e := session.Open(filepath.Join(root, "db"), r)
 	if e != nil {
 		t.Fatal(e)
@@ -86,7 +89,10 @@ func TestReconcileExactNativeClientIDNeverResubmits(t *testing.T) {
 func TestUncertainDuplicateInterruptIsDurablyIdempotent(t *testing.T) {
 	ctx := context.Background()
 	r, _ := plugin.Builtins()
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	s, err := session.Open(filepath.Join(root, "db"), r)
 	if err != nil {
 		t.Fatal(err)

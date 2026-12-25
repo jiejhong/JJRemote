@@ -318,7 +318,11 @@ func TestControlledTerminal(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p, e := openTerminal(Target{Executable: exe, Args: []string{"-test.run=^TestTerminalHelper$", "--", "JJREMOTE_TERMINAL_HELPER"}}, t.TempDir())
+	work, e := filepath.EvalSymlinks(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	p, e := openTerminal(Target{Executable: exe, Args: []string{"-test.run=^TestTerminalHelper$", "--", "JJREMOTE_TERMINAL_HELPER"}}, work)
 	if e != nil {
 		t.Fatal(e)
 	}

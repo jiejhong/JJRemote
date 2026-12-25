@@ -1,4 +1,4 @@
-//go:build !windows && !linux
+//go:build !windows && !linux && !darwin
 
 package claude
 
@@ -7,7 +7,9 @@ import (
 	"os/exec"
 )
 
-func prepareChild(_ *exec.Cmd) {}
+func prepareChild(_ *exec.Cmd) error { return nil }
 func ownChild(_ *exec.Cmd) (func(), error) {
-	return nil, errors.New("native OpenCode lifecycle only verified on Windows/Linux")
+	return nil, errors.New("native Claude Code lifecycle only verified on Windows/Linux")
 }
+
+func abortChild(_ *exec.Cmd) {}

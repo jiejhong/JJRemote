@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -28,8 +28,8 @@ jobs:
         run: |
           go test ./...
           go vet ./...
-      - name: Go race (Linux)
-        if: runner.os == 'Linux'
+      - name: Go race (Linux/macOS)
+        if: runner.os != 'Windows'
         run: go test -race ./...
       - name: Build native Gateway
         shell: bash
@@ -50,6 +50,10 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: web
         run: npx playwright install chromium
+      - name: Browser (macOS)
+        if: runner.os == 'macOS'
+        working-directory: web
+        run: npx playwright install chromium
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -61,6 +65,14 @@ jobs:
             root="$(cygpath -u "$RUNNER_TEMP")/jjremote-codex-fixture"
             version=0.179.0-win32-x64
             target=x86_64-pc-windows-msvc/bin/codex.exe
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            if [ "$RUNNER_ARCH" = "ARM64" ]; then
+              version=0.180.0-darwin-arm64
+              target=aarch64-apple-darwin/bin/codex
+            else
+              version=0.180.0-darwin-x64
+              target=x86_64-apple-darwin/bin/codex
+            fi
           else
             version=0.180.0-linux-x64
             target=x86_64-unknown-linux-musl/bin/codex
@@ -94,6 +106,9 @@ jobs:
             root="$(cygpath -u "$RUNNER_TEMP")/jjremote-opencode-fixture"
             package=@opencode/cli-windows-x64@2.0.29
             name=opencode.exe
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            if [ "$RUNNER_ARCH" = "ARM64" ]; then package=@opencode/cli-darwin-arm64@2.0.29; else package=@opencode/cli-darwin-x64@2.0.29; fi
+            name=opencode
           else
             package=@opencode/cli-linux-x64@2.0.29
             name=opencode
@@ -121,6 +136,9 @@ jobs:
             root="$(cygpath -u "$RUNNER_TEMP")/jjremote-claude-fixture"
             package=@anthropic-ai/claude-code-win32-x64@2.1.353
             name=claude.exe
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            if [ "$RUNNER_ARCH" = "ARM64" ]; then package=@anthropic-ai/claude-code-darwin-arm64@2.1.353; else package=@anthropic-ai/claude-code-darwin-x64@2.1.353; fi
+            name=claude
           else
             package=@anthropic-ai/claude-code-linux-x64@2.1.353
             name=claude
