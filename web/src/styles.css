@@ -620,3 +620,5 @@ label input { margin: 8px 0 12px; }
  .app .topright .theme-switch{flex:0 1 auto}
 }
 .conversation-transcript{scroll-behavior:auto}
+.history-earlier{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;padding:6px 0 12px}.history-earlier button{min-height:40px}.read-only-footer{display:flex;align-items:center;justify-content:space-between;gap:8px}.jump-latest{min-height:36px;white-space:nowrap}
+@media(max-width:680px){.history-earlier button,.jump-latest{min-height:44px}}
