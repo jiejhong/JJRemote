@@ -22,7 +22,8 @@ JJRemote 的产品目标是研发主机上的统一工作台，未来可在手�
 
 - [x] V0.1 总体设计及阶段划分
 - [x] PR1：插件注册、Session 管理、布局恢复与 Web 基础框架（本地模拟工作台，Draft）
-- [ ] PR2–4：Codex / Claude Code / OpenCode 原生适配
+- [x] PR2：Codex 原生 App Server（本地专用会话，Draft）
+- [ ] PR3–4：Claude Code / OpenCode 原生适配
 - [ ] PR5–7：调试终端、产物、双路视频
 - [ ] MVP 联调和 Electron / Windows V1
 
@@ -73,3 +74,7 @@ PR1 已实现本地模拟工作台，可实际新增面板、拖动布局、关�
     npm run test:e2e
 
 浏览器 E2E 需要先构建上述 bin/jjremote（Windows .exe）；会自行启动/停止实际 Gateway，使用临时数据库和专属端口。Windows 已有 Edge 时也可使用环境变量 PLAYWRIGHT_CHANNEL=msedge。测试只使用模拟文本，不使用真实模型、设备或凭据。
+
+## PR2 Codex 原生工作台（Draft）
+
+PR2 已增加真实 Codex App Server 对话面板，仅显式启用专用 CLI / Profile 时显示。支持创建及绑定同工作区原生 thread UUID、历史、增量文字、同 ID 恢复和中断；不使用个人历史、不自动批准权限请求。运行、安全范围、API 和验收详见 [PR2 原生 Codex 契约](docs/pr2-codex.md)。PR1 模拟插件仍可独立运行；真实托管模型、其他 Agent、设备、TS 远程、视频尚未验收。

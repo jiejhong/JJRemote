@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jiejhong/JJRemote/internal/agent"
 	"github.com/jiejhong/JJRemote/internal/plugin"
 	_ "modernc.org/sqlite"
 )
@@ -51,8 +52,9 @@ type Panel struct {
 	LastReply     string          `json:"lastReply"`
 }
 type Snapshot struct {
-	Session Session `json:"session"`
-	Panels  []Panel `json:"panels"`
+	Session Session         `json:"session"`
+	Panels  []Panel         `json:"panels"`
+	Agents  []agent.Binding `json:"agents"`
 }
 type Event struct {
 	Seq        int64           `json:"seq"`
@@ -99,7 +101,7 @@ func Open(path string, r *plugin.Registry) (*Store, error) {
 		}
 	}
 	var version int
-	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version > 1 {
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version > 2 {
 		db.Close()
 		return nil, fmt.Errorf("unsupported database schema version %d: %v", version, err)
 	}
@@ -122,6 +124,22 @@ PRAGMA user_version=1;`
 		if err = tx.Commit(); err != nil {
 			db.Close()
 			return nil, err
+		}
+	}
+	if version < 2 {
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			db.Close()
+			return nil, e
+		}
+		if _, e = tx.ExecContext(ctx, agentSchema); e != nil {
+			tx.Rollback()
+			db.Close()
+			return nil, e
+		}
+		if e = tx.Commit(); e != nil {
+			db.Close()
+			return nil, e
 		}
 	}
 	return &Store{db, r}, nil
@@ -234,6 +252,10 @@ func (s *Store) Snapshot(ctx context.Context, id string) (Snapshot, error) {
 		return Snapshot{}, e
 	}
 	rows.Close()
+	out.Agents, e = listAgents(ctx, tx, id)
+	if e != nil {
+		return Snapshot{}, e
+	}
 	return out, tx.Commit()
 }
 func (s *Store) Events(ctx context.Context, id string, after int64) (EventPage, error) {
@@ -298,7 +320,7 @@ func sessionExists(ctx context.Context, tx *sql.Tx, id string) error {
 }
 func (s *Store) AddPanel(ctx context.Context, sid, pluginID string, config json.RawMessage) (Panel, error) {
 	entry, ok := s.registry.Find(pluginID)
-	if !ok {
+	if !ok || !entry.Manifest.Simulated {
 		return Panel{}, ErrUnsupported
 	}
 	cfg, e := entry.Validate(config)

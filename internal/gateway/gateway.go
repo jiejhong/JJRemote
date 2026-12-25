@@ -13,9 +13,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/jiejhong/JJRemote/internal/agenthub"
 	"github.com/jiejhong/JJRemote/internal/plugin"
 	"github.com/jiejhong/JJRemote/internal/session"
 )
@@ -25,13 +27,17 @@ type Gateway struct {
 	registry *plugin.Registry
 	token    string
 	web      string
+	agents   *agenthub.Hub
 }
 
-func New(s *session.Store, r *plugin.Registry, token, web string) (http.Handler, error) {
+func New(s *session.Store, r *plugin.Registry, token, web string, hubs ...*agenthub.Hub) (http.Handler, error) {
 	if len(token) < 32 || len(token) > 256 || strings.ContainsAny(token, "\r\n\t ") {
 		return nil, errors.New("owner token must contain 32–256 non-whitespace characters")
 	}
-	g := &Gateway{s, r, token, web}
+	g := &Gateway{store: s, registry: r, token: token, web: web}
+	if len(hubs) > 0 {
+		g.agents = hubs[0]
+	}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", g.health)
 	m.HandleFunc("GET /api/v1/plugins", g.authorize(g.plugins))
@@ -44,6 +50,11 @@ func New(s *session.Store, r *plugin.Registry, token, web string) (http.Handler,
 	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/reopen", g.authorize(g.reopenPanel))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/invoke", g.authorize(g.invoke))
 	m.HandleFunc("PUT /api/v1/sessions/{sid}/layout", g.authorize(g.layout))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/agents", g.authorize(g.agentBind))
+	m.HandleFunc("GET /api/v1/sessions/{sid}/agents/{bid}/history", g.authorize(g.agentHistory))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/agents/{bid}/messages", g.authorize(g.agentSend))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/agents/{bid}/resume", g.authorize(g.agentResume))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/agents/{bid}/interrupt", g.authorize(g.agentInterrupt))
 	m.HandleFunc("/", g.static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -159,7 +170,11 @@ func (g *Gateway) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }
 func (g *Gateway) plugins(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, g.registry.List())
+	list := g.registry.List()
+	if g.agents == nil {
+		list = slices.DeleteFunc(list, func(m plugin.Manifest) bool { return !m.Simulated })
+	}
+	writeJSON(w, 200, list)
 }
 func (g *Gateway) sessions(w http.ResponseWriter, r *http.Request) {
 	x, e := g.store.List(r.Context())

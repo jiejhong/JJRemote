@@ -53,7 +53,7 @@ func New(entries ...Entry) (*Registry, error) {
 	r := &Registry{entries: make(map[string]Entry)}
 	for _, e := range entries {
 		m := e.Manifest
-		if !idPattern.MatchString(m.ID) || !versionPattern.MatchString(m.Version) || m.APIVersion != APIVersion || m.Kind != "panel" || m.Title == "" || m.Frontend == "" || m.Provider == "" || e.Validate == nil || e.Invoke == nil || !m.Simulated {
+		if !idPattern.MatchString(m.ID) || !versionPattern.MatchString(m.Version) || m.APIVersion != APIVersion || m.Kind != "panel" || m.Title == "" || m.Frontend == "" || m.Provider == "" || e.Validate == nil || (m.Simulated && e.Invoke == nil) || (!m.Simulated && (m.ID != "agent.chat" || e.Invoke != nil)) {
 			return nil, fmt.Errorf("invalid mock manifest %q", m.ID)
 		}
 		seen := map[string]bool{}
@@ -97,7 +97,7 @@ func (r *Registry) Find(id string) (Entry, bool) {
 }
 func (r *Registry) Invoke(id, version string, config json.RawMessage, method string, params json.RawMessage) (string, error) {
 	e, ok := r.entries[id]
-	if !ok || e.Manifest.Version != version || !slices.Contains(e.Manifest.Capabilities, method) {
+	if !ok || !e.Manifest.Simulated || e.Invoke == nil || e.Manifest.Version != version || !slices.Contains(e.Manifest.Capabilities, method) {
 		return "", ErrUnsupported
 	}
 	reply, err := e.Invoke(config, method, params)
@@ -110,7 +110,7 @@ func (r *Registry) Invoke(id, version string, config json.RawMessage, method str
 	return reply, nil
 }
 
-func Builtins() (*Registry, error) { return New(DemoEntry()) }
+func Builtins() (*Registry, error) { return New(DemoEntry(), AgentEntry()) }
 
 // The mock is intentionally not a device, shell or agent adapter.
 func DemoEntry() Entry {
@@ -168,4 +168,16 @@ func invokeDemo(_ json.RawMessage, method string, params json.RawMessage) (strin
 		return "", ErrInvalid
 	}
 	return "模拟回显：" + text, nil
+}
+
+func AgentEntry() Entry {
+	return Entry{Manifest: Manifest{
+		ID: "agent.chat", Version: "1.0.0", APIVersion: APIVersion, Kind: "panel", Title: "Codex 原生对话", Frontend: "AgentChatPanel", Provider: "native.codex", Capabilities: []string{"agent.read", "agent.send", "agent.interrupt"}, MultiInstance: true, Simulated: false,
+		ConfigSchema: json.RawMessage(`{"type":"object","properties":{"label":{"type":"string","minLength":1,"maxLength":80}},"additionalProperties":false}`),
+	}, Validate: func(raw json.RawMessage) (json.RawMessage, error) {
+		if len(raw) == 0 || string(raw) == "{}" {
+			raw = json.RawMessage(`{"label":"Codex 原生对话"}`)
+		}
+		return validateDemo(raw)
+	}}
 }

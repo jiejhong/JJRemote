@@ -1,4 +1,4 @@
-import type { EventPage, LabSession, Manifest, PanelContext, PanelInstance, PanelSDK, Snapshot } from './types';
+import type { AgentBinding, AgentRequest, NativeHistoryPage, EventPage, LabSession, Manifest, PanelContext, PanelInstance, PanelSDK, Snapshot } from './types';
 
 export class APIError extends Error {
   constructor(readonly status:number, readonly code:string) { super(code); }
@@ -26,6 +26,11 @@ export class WorkbenchAPI {
   addPanel(sid:string,pluginId:string,config:Record<string,unknown>){return this.request<PanelInstance>('/sessions/'+sid+'/panels','POST',{pluginId,config})}
   closed(sid:string,pid:string,closed:boolean){return this.request<void>('/sessions/'+sid+'/panels/'+pid+(closed?'/close':'/reopen'),'POST',{})}
   layout(sid:string,expectedSeq:number,columns:1|2,order:string[]){return this.request<void>('/sessions/'+sid+'/layout','PUT',{expectedSeq,columns,order})}
+  bindAgent(sid:string,mode:'create'|'attach',nativeThreadId:string,label:string){return this.request<AgentBinding>('/sessions/'+sid+'/agents','POST',{mode,nativeThreadId,label})}
+  send(sid:string,bid:string,requestId:string,text:string){return this.request<AgentRequest>('/sessions/'+sid+'/agents/'+bid+'/messages','POST',{requestId,text})}
+  resume(sid:string,bid:string){return this.request<void>('/sessions/'+sid+'/agents/'+bid+'/resume','POST',{})}
+  interrupt(sid:string,bid:string,requestId:string){return this.request<void>('/sessions/'+sid+'/agents/'+bid+'/interrupt','POST',{requestId})}
+  history(sid:string,bid:string,cursor=''){return this.request<NativeHistoryPage>('/sessions/'+sid+'/agents/'+bid+'/history?cursor='+encodeURIComponent(cursor))}
   panel(context:PanelContext):PanelSDK{
     return {
       apiVersion:1,context,
