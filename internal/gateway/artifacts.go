@@ -11,6 +11,9 @@ import (
 	"strings"
 )
 
+// At most four 16 MiB response buffers across requests; no unbounded buffering.
+var artifactBuffers = make(chan struct{}, 4)
+
 func (g *Gateway) artifactView(w http.ResponseWriter, r *http.Request) (artifact.View, bool) {
 	if g.artifacts == nil {
 		writeError(w, 503, "artifact_unavailable")
@@ -70,6 +73,9 @@ func (g *Gateway) artifactList(w http.ResponseWriter, r *http.Request) {
 		artifactError(w, e)
 		return
 	}
+	if _, ok = g.artifactView(w, r); !ok {
+		return
+	}
 	writeJSON(w, 200, p)
 }
 func (g *Gateway) artifactMetadata(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +89,9 @@ func (g *Gateway) artifactMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+	if _, ok = g.artifactView(w, r); !ok {
+		return
+	}
 	writeJSON(w, 200, item)
 }
 func (g *Gateway) artifactText(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +102,9 @@ func (g *Gateway) artifactText(w http.ResponseWriter, r *http.Request) {
 	t, e := g.artifacts.Text(v, r.PathValue("aid"))
 	if e != nil {
 		artifactError(w, e)
+		return
+	}
+	if _, ok = g.artifactView(w, r); !ok {
 		return
 	}
 	writeJSON(w, 200, t)
@@ -136,6 +148,13 @@ func (g *Gateway) artifactContent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	select {
+	case artifactBuffers <- struct{}{}:
+		defer func() { <-artifactBuffers }()
+	default:
+		writeError(w, 429, "artifact_busy")
+		return
+	}
 	f, item, e := g.artifacts.Open(v, r.PathValue("aid"))
 	if e != nil {
 		artifactError(w, e)
@@ -153,6 +172,23 @@ func (g *Gateway) artifactContent(w http.ResponseWriter, r *http.Request) {
 		artifactError(w, artifact.ErrChanged)
 		return
 	}
+	var raw []byte
+	if r.Method != "HEAD" && count > 0 {
+		raw = make([]byte, count)
+		if _, e = io.ReadFull(f, raw); e != nil {
+			artifactError(w, artifact.ErrChanged)
+			return
+		}
+	}
+	if e = g.artifacts.VerifyHandle(v, r.PathValue("aid"), f); e != nil {
+		artifactError(w, e)
+		return
+	}
+	// The connection is checked again before delivery so a revoked/expired
+	// observer cannot finish a pending read just by holding a file handle.
+	if _, ok = g.artifactView(w, r); !ok {
+		return
+	}
 	// Always attachment + octet stream: no active content hosted by the Gateway.
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": item.Name}))
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -166,6 +202,6 @@ func (g *Gateway) artifactContent(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 	}
 	if r.Method != "HEAD" && count > 0 {
-		_, _ = io.CopyN(w, f, count)
+		_, _ = w.Write(raw)
 	}
 }

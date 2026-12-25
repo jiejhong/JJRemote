@@ -11,6 +11,9 @@ import (
 )
 
 func fileIdentity(f *os.File) (fileMeta, error) {
+	if !localVolume(int(f.Fd())) {
+		return fileMeta{}, ErrDenied
+	}
 	var st unix.Stat_t
 	if e := unix.Fstat(int(f.Fd()), &st); e != nil {
 		return fileMeta{}, e

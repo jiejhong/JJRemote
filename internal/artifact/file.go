@@ -41,7 +41,7 @@ func safeName(v string) bool {
 	}
 	name := strings.ToLower(strings.SplitN(v, ".", 2)[0])
 	switch name {
-	case "con", "prn", "aux", "nul", "clock$", "owner-token", "auth", "credentials", "host-users":
+	case "con", "prn", "aux", "nul", "clock$", "owner-token", "auth", "credentials", "host-users", "node_modules", "vendor", "src", "source":
 		return false
 	}
 	// Exported artifacts, not configuration, private keys, account material or
@@ -60,7 +60,9 @@ func safeName(v string) bool {
 }
 
 func allowedFile(name string) bool {
-	if !safeName(name) { return false }
+	if !safeName(name) {
+		return false
+	}
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".txt", ".md", ".csv", ".pdf", ".docx", ".xlsx", ".pptx", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm", ".mov":
 		return true

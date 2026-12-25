@@ -43,7 +43,7 @@ type View struct {
 	SessionID, Engine, ProfileScopeID, NativeSessionID string
 	// Owner sees only authorized roots within the exact LabSession. Scoped
 	// principals must have an exact live native connection for each access.
-	Owner bool
+	Owner    bool
 	External bool
 }
 type root struct {
@@ -96,6 +96,12 @@ func samePath(a, b string) bool {
 }
 func forbiddenRoot(p string) bool {
 	v := strings.ToLower(strings.ReplaceAll(filepath.Clean(p), "\u005c", "/"))
+	// Broad personal/system directories are not artifact roots. Choose a child
+	// directory used specifically as a curated export boundary.
+	switch strings.ToLower(filepath.Base(p)) {
+	case "desktop", "documents", "downloads", "users", "home", "tmp", "temp", "code", "source", "src", "projects":
+		return true
+	}
 	for _, part := range strings.Split(v, "/") {
 		switch part {
 		case ".codex", ".claude", ".opencode", ".ssh", ".git", ".gnupg", ".config", "keychains", "appdata", "windows", "proc", "sys", "etc", "node_modules", "credentials", "secrets":
@@ -109,7 +115,17 @@ func forbiddenRoot(p string) bool {
 // operator. Configure a curated export/outputs subdirectory, not a code tree.
 func repositoryRoot(p string) bool {
 	for _, marker := range []string{".git", ".hg", ".svn", "go.mod", "Cargo.toml", "package.json", "pyproject.toml", "CMakeLists.txt"} {
-		if _, e := os.Lstat(filepath.Join(p, marker)); e == nil || !errors.Is(e, os.ErrNotExist) {return true}
+		if _, e := os.Lstat(filepath.Join(p, marker)); e == nil || !errors.Is(e, os.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
+func repositoryMarker(name string) bool {
+	switch strings.ToLower(name) {
+	case ".git", ".hg", ".svn", "go.mod", "cargo.toml", "package.json", "pyproject.toml", "cmakelists.txt":
+		return true
 	}
 	return false
 }
@@ -203,7 +219,9 @@ func Load(path, dataRoot string) (*Service, error) {
 }
 func (v View) allows(r root) bool {
 	exact := v.Engine != "" && v.Engine == r.spec.Engine && v.ProfileScopeID == r.spec.ProfileScopeID && v.NativeSessionID == r.spec.NativeSessionID && v.NativeSessionID != ""
-	if v.External { return v.SessionID == "" && r.spec.SessionID == "" && exact }
+	if v.External {
+		return v.SessionID == "" && r.spec.SessionID == "" && exact
+	}
 	return v.SessionID != "" && v.SessionID == r.spec.SessionID && (v.Owner || exact)
 }
 func (s *Service) sign(id entryID) string {
@@ -252,7 +270,9 @@ func openExact(r root, id entryID) (*os.File, fileMeta, error) {
 	if id.Kind != "dir" && id.Kind != "file" {
 		return nil, fileMeta{}, ErrDenied
 	}
-	if id.Kind == "file" && (len(parts) == 0 || !allowedFile(parts[len(parts)-1])) { return nil,fileMeta{},ErrDenied }
+	if id.Kind == "file" && (len(parts) == 0 || !allowedFile(parts[len(parts)-1])) {
+		return nil, fileMeta{}, ErrDenied
+	}
 	f, e := openAbsolute(r.spec.Path)
 	if e != nil {
 		return nil, fileMeta{}, ErrChanged
@@ -314,6 +334,11 @@ func (s *Service) List(v View, dir string, cursor int) (Page, error) {
 	if e != nil && !errors.Is(e, io.EOF) {
 		return page, ErrUnavailable
 	}
+	for _, entry := range entries {
+		if repositoryMarker(entry.Name()) {
+			return page, ErrDenied
+		}
+	}
 	if len(entries) > listLimit {
 		entries = entries[:listLimit]
 		page.Truncated = true
@@ -362,19 +387,20 @@ func (s *Service) List(v View, dir string, cursor int) (Page, error) {
 func classify(name string, sample []byte, size int64) (string, string) {
 	detected := http.DetectContentType(sample)
 	ext := strings.ToLower(filepath.Ext(name))
-	want := map[string]string{".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".gif":"image/gif",".webp":"image/webp",".mp4":"video/mp4",".webm":"video/webm"}[ext]
+	want := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm"}[ext]
 	if want != "" && detected == want {
-	if strings.HasPrefix(detected,"image/") {
-		if size <= MaxPreview {
-			return detected, "image"
+		if strings.HasPrefix(detected, "image/") {
+			if size <= MaxPreview {
+				return detected, "image"
+			}
+			return detected, ""
+		} else {
+			if size <= MaxPreview {
+				return detected, "video"
+			}
+			return detected, ""
 		}
-		return detected, ""
-	} else {
-		if size <= MaxPreview {
-			return detected, "video"
-		}
-		return detected, ""
-	}}
+	}
 	switch ext {
 	case ".txt", ".md", ".csv":
 		if bytes.IndexByte(sample, 0) < 0 && (utf8.Valid(sample) || len(sample) == 512) {
@@ -415,6 +441,21 @@ func (s *Service) Open(v View, token string) (*os.File, Item, error) {
 	typ, preview := classify(name, sample[:n], m.size)
 	return f, Item{ID: token, Name: name, Kind: "file", Size: m.size, Modified: m.time(), MIME: typ, Preview: preview}, nil
 }
+
+// VerifyHandle detects in-place edits during a bounded read, before those
+// bytes are returned. A replacement at the pathname cannot change this open
+// descriptor, and an altered version requires the caller to select again.
+func (s *Service) VerifyHandle(v View, token string, f *os.File) error {
+	_, id, e := s.resolve(v, token)
+	if e != nil {
+		return e
+	}
+	m, e := fileIdentity(f)
+	if e != nil || m.dir || m.version() != id.Version {
+		return ErrChanged
+	}
+	return nil
+}
 func (s *Service) Text(v View, id string) (Text, error) {
 	f, item, e := s.Open(v, id)
 	if e != nil {
@@ -427,6 +468,9 @@ func (s *Service) Text(v View, id string) (Text, error) {
 	raw, e := io.ReadAll(io.LimitReader(f, MaxText))
 	if e != nil {
 		return Text{}, ErrChanged
+	}
+	if e = s.VerifyHandle(v, id, f); e != nil {
+		return Text{}, e
 	}
 	return Text{Item: item, Text: strings.ToValidUTF8(string(raw), "�"), Truncated: item.Size > int64(len(raw))}, nil
 }

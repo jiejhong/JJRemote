@@ -11,7 +11,7 @@ function prettySize(n:number){
  if(n<1048576)return (n/1024).toFixed(1)+' KiB';
  return (n/1048576).toFixed(1)+' MiB';
 }
-const messages:Record<string,string>={artifact_not_found:'没有访问权限或文件已移除。',artifact_changed:'文件或授权根已变化，请刷新列表。',artifact_unavailable:'文件服务暂不可用。',artifact_range_required:'较大文件必须分段读取。',native_debug_lease:'连接已过期，请重新选择旁观或调试。',native_permission_denied:'没有访问该会话产物的权限。',unauthorized:'请重新登录。'};
+const messages:Record<string,string>={artifact_not_found:'没有访问权限或文件已移除。',artifact_changed:'文件或授权根已变化，请刷新列表。',artifact_unavailable:'文件服务暂不可用。',artifact_busy:'文件服务繁忙，请稍后重试。',artifact_range_required:'较大文件必须分段读取。',native_debug_lease:'连接已过期，请重新选择旁观或调试。',native_permission_denied:'没有访问该会话产物的权限。',unauthorized:'请重新登录。'};
 function errorText(e:unknown){return e instanceof APIError?messages[e.code]||e.code:'文件读取失败。'}
 function canBlob(item:ArtifactItem){return Number.isSafeInteger(item.size)&&item.size>=0&&item.size<=fullLimit}
 const raster=new Set(['image/png','image/jpeg','image/gif','image/webp']);
@@ -31,13 +31,14 @@ export function ArtifactBrowser({api,scope}:{api:ArtifactPanelSDK;scope:Artifact
  const [selected,setSelected]=useState<ArtifactItem|null>(null);
  const [text,setText]=useState('');const [textTruncated,setTextTruncated]=useState(false);
  const [objectURL,setObjectURL]=useState('');const [mediaType,setMediaType]=useState('');
+ const [mediaError,setMediaError]=useState('');
  const [listBusy,setListBusy]=useState(false);const [readBusy,setReadBusy]=useState(false);
  const [error,setError]=useState('');const [offset,setOffset]=useState('0');
  const listAbort=useRef<AbortController|null>(null);const readAbort=useRef<AbortController|null>(null);
  const dir=trail.at(-1)?.id||'';
 
  function clearSelection(){
-  readAbort.current?.abort();readAbort.current=null;setReadBusy(false);setSelected(null);setText('');setTextTruncated(false);setObjectURL('');setMediaType('');setOffset('0');
+  readAbort.current?.abort();readAbort.current=null;setReadBusy(false);setSelected(null);setText('');setTextTruncated(false);setObjectURL('');setMediaType('');setMediaError('');setOffset('0');
  }
  async function list(cursor=0){
   listAbort.current?.abort();const c=new AbortController();listAbort.current=c;setListBusy(true);setError('');
@@ -87,7 +88,7 @@ export function ArtifactBrowser({api,scope}:{api:ArtifactPanelSDK;scope:Artifact
  }
  function runFile(kind:'preview'|'download'|'segment'){
   const item=selected;if(!item||readBusy)return;
-  const c=new AbortController();readAbort.current?.abort();readAbort.current=c;setReadBusy(true);setError('');
+  const c=new AbortController();readAbort.current?.abort();readAbort.current=c;setReadBusy(true);setError('');setMediaError('');
   void (async()=>{try{
    if(kind==='segment'){
     const start=Number(offset);if(!Number.isSafeInteger(start)||start<0||start>=item.size||!Number.isSafeInteger(item.size))throw new Error('invalid segment');
@@ -96,6 +97,7 @@ export function ArtifactBrowser({api,scope}:{api:ArtifactPanelSDK;scope:Artifact
     if(!c.signal.aborted)save(new Blob([b],{type:'application/octet-stream'}),item.name+'.part-'+start+'-'+end);
    } else {
     const mime=kind==='preview'?mimeForPreview(item):'application/octet-stream';if(!mime)throw new Error('unsupported preview');
+    if(kind==='preview'&&mime.startsWith('video/')&&!document.createElement('video').canPlayType(mime)){setObjectURL('');setMediaError('当前浏览器不支持此视频格式，可下载后查看。');return}
     const blob=await readFull(item,c,mime);if(c.signal.aborted)return;
     if(kind==='preview'){setMediaType(mime);setObjectURL(URL.createObjectURL(blob))}
     else save(blob,item.name)
@@ -118,8 +120,9 @@ export function ArtifactBrowser({api,scope}:{api:ArtifactPanelSDK;scope:Artifact
   {selected&&<section className="artifact-preview" data-testid="artifact-selected">
    <strong>{selected.name}</strong><small>{prettySize(selected.size)} · {selected.modified||'未知时间'} · {selected.mime||'未知类型'}</small>
    {selected.preview==='text'&&<><pre data-testid="artifact-text">{text}</pre>{textTruncated&&<p className="muted">仅显示前 256 KiB。可安全下载查看完整文件。</p>}</>}
-   {objectURL&&mediaType.startsWith('image/')&&<img data-testid="artifact-image" src={objectURL} alt={selected.name}/>}
-   {objectURL&&mediaType.startsWith('video/')&&<video data-testid="artifact-video" controls preload="metadata" src={objectURL}/>}
+   {objectURL&&mediaType.startsWith('image/')&&<img data-testid="artifact-image" src={objectURL} alt={selected.name} onError={()=>{setObjectURL('');setMediaError('图片无法解码，可下载后查看。')}}/>}
+   {objectURL&&mediaType.startsWith('video/')&&<video data-testid="artifact-video" controls playsInline preload="metadata" src={objectURL} onError={()=>{setObjectURL('');setMediaError('当前浏览器无法解码此视频，可下载后查看。')}}/>}
+   {mediaError&&<p role="status" data-testid="artifact-media-error" className="muted">{mediaError}</p>}
    <div className="artifact-toolbar">
     {!!mimeForPreview(selected)&&canBlob(selected)&&<button onClick={()=>runFile('preview')} disabled={readBusy}>预览媒体</button>}
     {canBlob(selected)&&<button onClick={()=>runFile('download')} disabled={readBusy}>下载文件</button>}

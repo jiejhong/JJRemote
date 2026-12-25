@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -61,6 +62,9 @@ func TestExactScopesSafeHandlesAndFileVersions(t *testing.T) {
 	}
 	put(t, filepath.Join(a, "note.txt"), "A ONLY")
 	put(t, filepath.Join(a, "page.html"), "<script>throw Error('never execute')</script>")
+	put(t, filepath.Join(a, "source.go"), "package hidden")
+	put(t, filepath.Join(a, "api-token.txt"), "synthetic secret")
+	put(t, filepath.Join(a, "passwords.txt"), "synthetic secret")
 	put(t, filepath.Join(a, ".private"), "hidden")
 	put(t, filepath.Join(a, "owner-token"), "synthetic secret")
 	put(t, filepath.Join(b, "note.txt"), "B ONLY")
@@ -72,7 +76,16 @@ func TestExactScopesSafeHandlesAndFileVersions(t *testing.T) {
 		t.Fatalf("fixture hardlink: %v", e)
 	}
 	if e := os.Symlink(outside, filepath.Join(a, "symlink")); e != nil {
-		t.Logf("symlink fixture unavailable (%v); Windows junction or Unix fixture coverage runs separately", e)
+		if runtime.GOOS == "windows" {
+			junction := filepath.Join(a, "symlink")
+			if _, e := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", junction, outside).CombinedOutput(); e != nil {
+				t.Log("junction unavailable; link/reparse validation still covered in code")
+			} else {
+				defer os.Remove(junction)
+			}
+		} else {
+			t.Fatal(e)
+		}
 	}
 	cfg := filepath.Join(tmp, "config.json")
 	writeConfig(t, cfg, []RootSpec{{ID: "a", Label: "Alpha", SessionID: sa, Engine: "codex", ProfileScopeID: "jjremote-codex", NativeSessionID: native, Path: a}, {ID: "b", Label: "Beta", SessionID: sb, Path: b}, {ID: "owner", Label: "Owner files", SessionID: sa, Path: c}})
@@ -105,7 +118,7 @@ func TestExactScopesSafeHandlesAndFileVersions(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(page.Items) != 3 {
+	if len(page.Items) != 2 {
 		t.Fatalf("unexpected visible item(s): %+v", page.Items)
 	}
 	for _, x := range page.Items {
@@ -141,10 +154,10 @@ func TestExactScopesSafeHandlesAndFileVersions(t *testing.T) {
 	if e != nil || t1.Text != "NESTED" {
 		t.Fatal(t1, e)
 	}
-	html := find(t, page, "page.html")
-	htmlText, e := s.Text(observer, html.ID)
-	if e != nil || !strings.Contains(htmlText.Text, "<script>") {
-		t.Fatal(htmlText, e)
+	for _, blocked := range []string{"page.html", "source.go", "api-token.txt", "passwords.txt"} {
+		if _, _, e := s.Open(observer, s.sign(entryID{"a", blocked, "file", "bad"})); !errors.Is(e, ErrDenied) {
+			t.Fatal("blocked file accepted", blocked, e)
+		}
 	}
 	// Same path, changed version: no implicit reuse of an already-selected ID.
 	put(t, filepath.Join(a, "note.txt"), "A NEW VERSION")
@@ -212,5 +225,66 @@ func TestAllowlistAndBoundedPages(t *testing.T) {
 	second, e := s.List(v, p.Items[0].ID, first.NextCursor)
 	if e != nil || len(second.Items) != 6 {
 		t.Fatal(second, e)
+	}
+}
+
+func TestExternalExactScopeAndNoProjectRoot(t *testing.T) {
+	tmp := canonicalTemp(t)
+	a, b, repo := filepath.Join(tmp, "external-a"), filepath.Join(tmp, "external-b"), filepath.Join(tmp, "repo")
+	for _, p := range []string{a, b, repo} {
+		mkdir(t, p)
+	}
+	put(t, filepath.Join(a, "report.md"), "A REPORT")
+	put(t, filepath.Join(b, "report.md"), "B REPORT")
+	put(t, filepath.Join(repo, "go.mod"), "module fixture")
+	mkdir(t, filepath.Join(a, "nested-repository"))
+	put(t, filepath.Join(a, "nested-repository", "package.json"), "{}")
+	put(t, filepath.Join(a, "nested-repository", "README.md"), "must not expose repository readme")
+	cfg := filepath.Join(tmp, "allowlist.json")
+	spec := RootSpec{ID: "a", Label: "A", Engine: "codex", ProfileScopeID: "existing-codex", NativeSessionID: native, Path: a}
+	bad := spec
+	bad.Path = repo
+	writeConfig(t, cfg, []RootSpec{bad})
+	if _, e := Load(cfg, ""); e == nil {
+		t.Fatal("repository root accepted")
+	}
+	broad := filepath.Join(tmp, "Documents")
+	mkdir(t, broad)
+	bad.Path = broad
+	writeConfig(t, cfg, []RootSpec{bad})
+	if _, e := Load(cfg, ""); e == nil {
+		t.Fatal("broad personal root accepted")
+	}
+	other := spec
+	other.ID = "b"
+	other.Label = "B"
+	other.NativeSessionID = "different"
+	other.Path = b
+	writeConfig(t, cfg, []RootSpec{spec, other})
+	s, e := Load(cfg, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	v := View{External: true, Engine: "codex", ProfileScopeID: "existing-codex", NativeSessionID: native}
+	roots, e := s.List(v, "", 0)
+	if e != nil || len(roots.Items) != 1 || roots.Items[0].Name != "A" {
+		t.Fatal(roots, e)
+	}
+	page, e := s.List(v, roots.Items[0].ID, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	item := find(t, page, "report.md")
+	if _, e = s.List(v, find(t, page, "nested-repository").ID, 0); !errors.Is(e, ErrDenied) {
+		t.Fatal("nested source repository visible", e)
+	}
+	for _, wrong := range []View{{SessionID: sa, Owner: true}, {Engine: "codex", ProfileScopeID: "existing-codex", NativeSessionID: native}, {External: true, Engine: "codex", ProfileScopeID: "existing-opencode", NativeSessionID: native}, {External: true, Engine: "codex", ProfileScopeID: "existing-codex", NativeSessionID: "different"}} {
+		if _, _, e = s.Open(wrong, item.ID); !errors.Is(e, ErrDenied) {
+			t.Fatal("wrong scope got file", wrong, e)
+		}
+	}
+	got, e := s.Text(v, item.ID)
+	if e != nil || got.Text != "A REPORT" {
+		t.Fatal(got, e)
 	}
 }

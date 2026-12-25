@@ -44,6 +44,9 @@ func openAbsolute(path string) (*os.File, error) {
 	if e != nil {
 		return nil, e
 	}
+	if drive := windows.GetDriveType(name); drive != windows.DRIVE_FIXED && drive != windows.DRIVE_REMOVABLE && drive != windows.DRIVE_RAMDISK {
+		return nil, ErrDenied
+	}
 	h, e := windows.CreateFile(name, windows.FILE_GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if e != nil {
 		return nil, e
