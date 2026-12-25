@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -34,6 +35,72 @@ func relativeNativePath(root, path string) bool {
 	rel, e := filepath.Rel(root, path)
 	return e == nil && filepath.IsLocal(rel) && rel != "."
 }
+
+// A native rollout may contain an additional UUID suffix on newer Codex builds.
+// Only an exact trusted SQLite row may disambiguate such a filename. The
+// filename-only fallback still accepts the old single-ID form.
+var rolloutUUID = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+func rolloutNameIDs(path string) []string {
+	name := filepath.Base(path)
+	if !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(strings.ToLower(name), ".jsonl") {
+		return nil
+	}
+	return rolloutUUID.FindAllString(name, -1)
+}
+func allowedCodexRollout(p Profile, path, id string, mapped bool) bool {
+	ids := rolloutNameIDs(path)
+	if !mapped && (len(ids) != 1 || !strings.EqualFold(ids[0], id) || !strings.HasSuffix(strings.ToLower(filepath.Base(path)), strings.ToLower(id)+".jsonl")) {
+		return false
+	}
+	match := false
+	for _, v := range ids {
+		if strings.EqualFold(v, id) {
+			match = true
+		}
+	}
+	if !match {
+		return false
+	}
+	for _, d := range []string{"sessions", "archived_sessions"} {
+		root := filepath.Join(p.Path, d)
+		if canonical, e := filepath.EvalSymlinks(root); e == nil && same(canonical, root) && relativeNativePath(root, path) {
+			return true
+		}
+	}
+	return false
+}
+
+// Validate identity from the first complete record of the selected rollout.
+// Never use a different session's transcript and never project header content.
+func verifyCodexRolloutHeader(path, id string) error {
+	before, e := os.Lstat(path)
+	if e != nil || !before.Mode().IsRegular() {
+		return agent.ErrUnavailable
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return agent.ErrUnavailable
+	}
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil || !os.SameFile(before, st) {
+		return agent.ErrIdentity
+	}
+	first, e := bufio.NewReaderSize(f, historyLineLimit).ReadSlice('\n')
+	if e != nil {
+		return agent.ErrUnsupported
+	}
+	var head struct {
+		Type    string
+		Payload struct{ ID string }
+	}
+	if json.Unmarshal(first, &head) != nil || head.Type != "session_meta" || head.Payload.ID != id {
+		return agent.ErrIdentity
+	}
+	return nil
+}
+
 func codexRollout(ctx context.Context, p Profile, id string) (string, error) {
 	// Only the exact requested ID. Never load a complete rollout index or transcript.
 	entries, e := os.ReadDir(p.Path)
@@ -54,18 +121,7 @@ func codexRollout(ctx context.Context, p Profile, id string) (string, error) {
 			max = n
 		}
 	}
-	allowed := func(path string) bool {
-		if !strings.HasSuffix(strings.ToLower(filepath.Base(path)), strings.ToLower(id)+".jsonl") {
-			return false
-		}
-		for _, d := range []string{"sessions", "archived_sessions"} {
-			root := filepath.Join(p.Path, d)
-			if canonical, e := filepath.EvalSymlinks(root); e == nil && same(canonical, root) && relativeNativePath(root, path) {
-				return true
-			}
-		}
-		return false
-	}
+
 	if best != "" {
 		db, e := sqliteRO(ctx, best)
 		if e == nil {
@@ -73,7 +129,10 @@ func codexRollout(ctx context.Context, p Profile, id string) (string, error) {
 			cols, e := columns(ctx, db, "threads")
 			if e == nil && cols["id"] && cols["rollout_path"] {
 				var f string
-				if e = db.QueryRowContext(ctx, "SELECT rollout_path FROM threads WHERE id = ?", id).Scan(&f); e == nil && allowed(f) {
+				if e = db.QueryRowContext(ctx, "SELECT rollout_path FROM threads WHERE id = ?", id).Scan(&f); e == nil && allowedCodexRollout(p, f, id, true) {
+					if e := verifyCodexRolloutHeader(f, id); e != nil {
+						return "", e
+					}
 					return f, nil
 				}
 			}
@@ -103,7 +162,7 @@ func codexRollout(ctx context.Context, p Profile, id string) (string, error) {
 			if ent.Type()&os.ModeSymlink != 0 {
 				return nil
 			}
-			if !ent.IsDir() && allowed(path) {
+			if !ent.IsDir() && allowedCodexRollout(p, path, id, false) {
 				matches = append(matches, path)
 				if len(matches) > 1 {
 					return agent.ErrIdentity
@@ -117,6 +176,9 @@ func codexRollout(ctx context.Context, p Profile, id string) (string, error) {
 	}
 	if len(matches) != 1 {
 		return "", agent.ErrUnavailable
+	}
+	if e := verifyCodexRolloutHeader(matches[0], id); e != nil {
+		return "", e
 	}
 	return matches[0], nil
 }

@@ -152,6 +152,8 @@ type record struct {
 	id, title, cwd, version, source string
 	updated                         int64
 	archived                        bool
+	rolloutPath                     string
+	localHistory                    bool
 }
 
 func (r record) entry(p Profile) agenthub.NativeEntry {
@@ -166,7 +168,7 @@ func (r record) entry(p Profile) agenthub.NativeEntry {
 			title = title[:8]
 		}
 	}
-	return agenthub.NativeEntry{NativeSession: agent.NativeSession{NativeBinding: agent.NativeBinding{Engine: p.Engine, ProfileRef: p.ID, ThreadID: r.id, Cwd: safeMetadata(r.cwd, 1024), CLIVersion: safeMetadata(r.version, 64)}, Title: title, UpdatedAt: r.updated, Status: status, Materialized: true}, CatalogOnly: true, Source: r.source, ObserverAvailable: true}
+	return agenthub.NativeEntry{NativeSession: agent.NativeSession{NativeBinding: agent.NativeBinding{Engine: p.Engine, ProfileRef: p.ID, ThreadID: r.id, Cwd: safeMetadata(r.cwd, 1024), CLIVersion: safeMetadata(r.version, 64)}, Title: title, UpdatedAt: r.updated, Status: status, Materialized: true}, CatalogOnly: true, Source: r.source, ObserverAvailable: p.Engine != "codex" || r.localHistory}
 }
 func permit(allowed map[string]bool, id string) bool { return allowed == nil || allowed[id] }
 func (s *Service) Catalog(ctx context.Context, engine, scope, cursor string, allowedIDs []string, owner bool) (agenthub.NativePage, error) {
@@ -339,7 +341,12 @@ func readRows(ctx context.Context, db *sql.DB, table, query, updated, source str
 	for rows.Next() {
 		var r record
 		var archived int64
-		if e := rows.Scan(&r.id, &r.title, &r.cwd, &r.version, &r.updated, &archived); e != nil {
+		if source == "codex_state_checkpoint" {
+			e = rows.Scan(&r.id, &r.title, &r.cwd, &r.version, &r.updated, &archived, &r.rolloutPath)
+		} else {
+			e = rows.Scan(&r.id, &r.title, &r.cwd, &r.version, &r.updated, &archived)
+		}
+		if e != nil {
 			return nil, agent.ErrUnsupported
 		}
 		r.archived = archived != 0
@@ -422,12 +429,13 @@ func codex(ctx context.Context, p Profile, allowed map[string]bool) ([]record, e
 				if c["updated_at_ms"] {
 					updated = "COALESCE(updated_at_ms," + updated + ")"
 				}
-				query := "SELECT id," + title + "," + col(c, "cwd", "''") + "," + col(c, "cli_version", "''") + "," + updated + "," + col(c, "archived", "0") + " FROM threads"
+				query := "SELECT id," + title + "," + col(c, "cwd", "''") + "," + col(c, "cli_version", "''") + "," + updated + "," + col(c, "archived", "0") + "," + col(c, "rollout_path", "''") + " FROM threads"
 				rows, e := readRows(ctx, db, "threads", query, updated, "codex_state_checkpoint", allowed)
 				if e == nil {
 					loaded = true
 					for _, r := range rows {
 						if validNative("codex", r.id) {
+							r.localHistory = allowedCodexRollout(p, r.rolloutPath, r.id, true)
 							by[r.id] = r
 						}
 					}
@@ -496,15 +504,21 @@ func codex(ctx context.Context, p Profile, allowed map[string]bool) ([]record, e
 			if !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, ".jsonl") || len(name) < 36+6 {
 				return nil
 			}
-			id := name[len(name)-36-6 : len(name)-6]
-			if !validNative("codex", id) || !permit(allowed, id) || !regular(path) {
+			ids := rolloutNameIDs(name)
+			if len(ids) != 1 {
 				return nil
 			}
-			if _, ok := by[id]; ok {
+			id := ids[0]
+			if !validNative("codex", id) || !permit(allowed, id) || !allowedCodexRollout(p, path, id, false) {
+				return nil
+			}
+			if old, ok := by[id]; ok {
+				old.localHistory = true
+				by[id] = old
 				return nil
 			}
 			if info, e := ent.Info(); e == nil && info.Mode().IsRegular() {
-				by[id] = record{id: id, updated: info.ModTime().UnixMilli(), archived: dir == "archived_sessions", source: "codex_rollout_filename"}
+				by[id] = record{id: id, updated: info.ModTime().UnixMilli(), archived: dir == "archived_sessions", source: "codex_rollout_filename", localHistory: true}
 			}
 			return nil
 		})
@@ -514,6 +528,17 @@ func codex(ctx context.Context, p Profile, allowed map[string]bool) ([]record, e
 	}
 	if !loaded {
 		return nil, agent.ErrUnavailable
+	}
+	// New native paginated history may remain available after rollout files are removed.
+	// Check only the IDs already present in this authorized catalog, without reading messages.
+	if db, err := openCodexProjection(ctx, p); err == nil {
+		for id, r := range by {
+			if codexProjectionHas(ctx, db, id) {
+				r.localHistory = true
+				by[id] = r
+			}
+		}
+		db.Close()
 	}
 	out := []record{}
 	for _, r := range by {

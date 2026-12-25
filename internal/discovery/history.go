@@ -5,6 +5,7 @@ import (
 	"github.com/jiejhong/JJRemote/internal/agent"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Exact verifies one native ID in the explicitly granted external profile.
@@ -20,6 +21,16 @@ func (s *Service) Exact(ctx context.Context, engine, scope, id string) (agent.Na
 	}
 	page, e := s.Catalog(ctx, engine, scope, "", []string{id}, false)
 	if e == nil && len(page.Sessions) == 1 && page.Sessions[0].ThreadID == id {
+		if engine == "codex" {
+			if !page.Sessions[0].ObserverAvailable {
+				return agent.NativeBinding{}, agent.ErrUnavailable
+			}
+			if !hasCodexProjection(ctx, p, id) {
+				if _, err := codexRollout(ctx, p, id); err != nil {
+					return agent.NativeBinding{}, err
+				}
+			}
+		}
 		return page.Sessions[0].NativeBinding, nil
 	}
 	if engine == "codex" {
@@ -52,6 +63,9 @@ func (s *Service) History(ctx context.Context, engine, scope, id, cursor string)
 	}
 	switch engine {
 	case "codex":
+		if strings.HasPrefix(cursor, codexDBCursorPrefix) || (cursor == "" && hasCodexProjection(ctx, p, id)) {
+			return codexProjectionHistory(ctx, p, id, cursor)
+		}
 		return codexHistory(ctx, p, id, cursor)
 	case "claude":
 		return claudeHistory(ctx, p, id, cursor)

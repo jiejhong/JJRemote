@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -74,5 +75,60 @@ func TestCodexExactHistoryCursorAndPrivacy(t *testing.T) {
 	}
 	if _, e = codexHistory(ctx, p, a, ""); e == nil {
 		t.Fatal("wrong thread item accepted")
+	}
+}
+
+func TestCodexMappedMultiIDRolloutAndUnavailableHistory(t *testing.T) {
+	ctx := context.Background()
+	root := fixtureRoot(t)
+	dir := filepath.Join(root, "sessions")
+	if e := os.Mkdir(dir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	a, b, missing := "10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000002", "10000000-0000-4000-8000-000000000003"
+	file := filepath.Join(dir, "rollout-fixture-"+a+"-"+b+".jsonl")
+	data := `{"type":"session_meta","payload":{"id":"` + a + `"}}` + "\n" + `{"type":"event_msg","payload":{"type":"user_message","message":"fixture user"}}` + "\n" + `{"type":"event_msg","payload":{"type":"agent_message","message":"fixture answer"}}` + "\n"
+	if e := os.WriteFile(file, []byte(data), 0600); e != nil {
+		t.Fatal(e)
+	}
+	db, e := sql.Open("sqlite", filepath.Join(root, "state_5.sqlite"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec("CREATE TABLE threads(id TEXT PRIMARY KEY,title TEXT,cwd TEXT,updated_at_ms INTEGER,rollout_path TEXT)"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec("INSERT INTO threads VALUES(?,?,?,?,?),(?,?,?,?,?)", a, "fixture", "/fixture", 2, file, missing, "missing", "/fixture", 1, filepath.Join(dir, "rollout-fixture-"+missing+".jsonl")); e != nil {
+		t.Fatal(e)
+	}
+	db.Close()
+	p := Profile{"existing-codex", "codex", "fixture", root}
+	service := spec(t, root, p)
+	page, e := service.Catalog(ctx, "codex", p.ID, "", nil, true)
+	if e != nil || len(page.Sessions) != 2 {
+		t.Fatalf("catalog phantom ID or unavailable: %v entries=%d", e, len(page.Sessions))
+	}
+	if page.Sessions[0].ThreadID != a || !page.Sessions[0].ObserverAvailable || page.Sessions[1].ObserverAvailable {
+		t.Fatal("incorrect local history availability")
+	}
+	if _, e = service.Exact(ctx, "codex", p.ID, missing); e == nil {
+		t.Fatal("missing history admitted")
+	}
+	if _, e = service.Exact(ctx, "codex", p.ID, b); e == nil {
+		t.Fatal("second filename UUID admitted")
+	}
+	history, e := service.History(ctx, "codex", p.ID, a, "")
+	if e != nil || len(history.Items) != 2 || history.Items[1].Text != "fixture answer" {
+		t.Fatalf("mapped history failed: %v", e)
+	}
+	wrong := strings.Replace(data, a, b, 1)
+	if e = os.WriteFile(file, []byte(wrong), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = service.Exact(ctx, "codex", p.ID, a); e == nil {
+		t.Fatal("foreign header admitted")
+	}
+	if _, e = service.History(ctx, "codex", p.ID, a, ""); e == nil {
+		t.Fatal("foreign header rendered")
 	}
 }
