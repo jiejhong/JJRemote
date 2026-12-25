@@ -13,29 +13,44 @@ import (
 
 var dnsRE = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
 
-// Explicit TS opt-in. No wildcard/public listener; verify the IP is assigned
-// to this host and in the Tailnet ranges. Actual interface/firewall deployment is operator-owned.
-func ValidateTailnetAddr(addr, hostHeader string, tls bool) error {
+// validateOverlayHost is shared by explicit private transport modes. The
+// certificate is supplied by the operator; no public/wildcard/DNS binds.
+func validateOverlayHost(addr, hostHeader string, tls bool) (net.IP, error) {
 	h, p, e := net.SplitHostPort(addr)
 	if e != nil || !tls {
-		return errors.New("explicit Tailnet binding requires TLS and literal address")
+		return nil, errors.New("explicit overlay binding requires TLS and literal address")
 	}
 	ip := net.ParseIP(h)
-	_, v4, _ := net.ParseCIDR("100.64.0.0/10")
-	_, v6, _ := net.ParseCIDR("fd7a:115c:a1e0::/48")
-	if ip == nil || (!v4.Contains(ip) && !v6.Contains(ip)) {
-		return errors.New("not a Tailnet address")
+	if ip == nil || !ip.IsGlobalUnicast() || ip.IsLoopback() {
+		return nil, errors.New("invalid overlay listener IP")
 	}
 	n, e := strconv.Atoi(p)
 	if e != nil || n < 1 || n > 65535 {
-		return errors.New("invalid Tailnet port")
+		return nil, errors.New("invalid overlay port")
 	}
 	hh, hp, e := net.SplitHostPort(hostHeader)
 	if e != nil || hp != p || (net.ParseIP(hh) == nil && !dnsRE.MatchString(hh)) || strings.Contains(hh, "..") {
-		return errors.New("explicit Tailnet Host header and matching port required")
+		return nil, errors.New("explicit overlay Host header and matching port required")
+	}
+	if loopbackHost(hostHeader) {
+		return nil, errors.New("loopback Host not allowed for overlay")
 	}
 	if q := net.ParseIP(hh); q != nil && !q.Equal(ip) {
-		return errors.New("host address does not match listener")
+		return nil, errors.New("host address does not match listener")
+	}
+	return ip, nil
+}
+
+// Explicit TS opt-in: verify actual assigned Tailnet address and local CLI.
+func ValidateTailnetAddr(addr, hostHeader string, tls bool) error {
+	ip, e := validateOverlayHost(addr, hostHeader, tls)
+	if e != nil {
+		return e
+	}
+	_, v4, _ := net.ParseCIDR("100.64.0.0/10")
+	_, v6, _ := net.ParseCIDR("fd7a:115c:a1e0::/48")
+	if !v4.Contains(ip) && !v6.Contains(ip) {
+		return errors.New("not a Tailnet address")
 	}
 	addrs, e := net.InterfaceAddrs()
 	if e != nil {

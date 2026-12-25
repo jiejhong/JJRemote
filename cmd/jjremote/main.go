@@ -36,8 +36,8 @@ func main() {
 	}
 }
 func run() error {
-	var addr, data, web, codexBin, ocBin, ocProvider, ocModel, claudeBin, claudeProvider, claudeModel, tlsCert, tlsKey, deviceConfig, hostUsers, hostName, tsHost string
-	flag.StringVar(&addr, "addr", "127.0.0.1:8314", "literal loopback listen address")
+	var addr, data, web, codexBin, ocBin, ocProvider, ocModel, claudeBin, claudeProvider, claudeModel, tlsCert, tlsKey, deviceConfig, hostUsers, hostName, tsHost, n2nHost, n2nInterface, n2nCIDR string
+	flag.StringVar(&addr, "addr", "127.0.0.1:8314", "literal listener IP:port (loopback default; explicit overlay flags for remote)")
 	flag.StringVar(&data, "data", ".jjremote", "private data directory")
 	flag.StringVar(&web, "web", "web/dist", "built web assets directory")
 	flag.StringVar(&codexBin, "codex-bin", "", "absolute supported Codex CLI binary; optional dedicated native agent")
@@ -53,18 +53,36 @@ func run() error {
 	flag.StringVar(&hostUsers, "host-users", "", "absolute private per-user native scope allowlist")
 	flag.StringVar(&hostName, "host-name", "", "optional stable host display name")
 	flag.StringVar(&tsHost, "ts-host", "", "explicit authorized Tailnet Host header (requires TLS and literal assigned TS IP)")
+	flag.StringVar(&n2nHost, "n2n-host", "", "explicit N2N Host header (requires TLS and exact interface/CIDR)")
+	flag.StringVar(&n2nInterface, "n2n-interface", "", "exact existing N2N overlay interface name")
+	flag.StringVar(&n2nCIDR, "n2n-cidr", "", "explicit existing N2N IPv4 overlay network /24 to /30")
 	flag.Parse()
 	if (tlsCert == "") != (tlsKey == "") {
 		return errors.New("both TLS flags required")
 	}
-	if tsHost == "" {
-		if err := gateway.ValidateAddr(addr); err != nil {
+	remoteHost := tsHost
+	var peerCIDR *net.IPNet
+	var overlayCheck func() error
+	if n2nHost != "" || n2nInterface != "" || n2nCIDR != "" {
+		if tsHost != "" || n2nHost == "" || n2nInterface == "" || n2nCIDR == "" {
+			return errors.New("N2N requires all explicit flags and is mutually exclusive with Tailscale")
+		}
+		network, err := gateway.ValidateN2NAddr(addr, n2nHost, n2nInterface, n2nCIDR, tlsCert != "")
+		if err != nil {
 			return err
 		}
-	} else {
+		remoteHost = n2nHost
+		peerCIDR = network
+		overlayCheck = func() error {
+			_, e := gateway.ValidateN2NAddr(addr, n2nHost, n2nInterface, n2nCIDR, tlsCert != "")
+			return e
+		}
+	} else if tsHost != "" {
 		if err := gateway.ValidateTailnetAddr(addr, tsHost, tlsCert != ""); err != nil {
 			return err
 		}
+	} else if err := gateway.ValidateAddr(addr); err != nil {
+		return err
 	}
 	a, e := filepath.Abs(data)
 	if e != nil {
@@ -171,7 +189,7 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	h, e := gateway.NewWithHost(store, reg, token, web, hub, devices, hostService, tsHost)
+	h, e := gateway.NewWithOverlay(store, reg, token, web, hub, devices, hostService, remoteHost, peerCIDR, overlayCheck)
 	if e != nil {
 		return e
 	}

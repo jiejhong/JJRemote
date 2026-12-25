@@ -25,16 +25,18 @@ import (
 )
 
 type Gateway struct {
-	store      *session.Store
-	registry   *plugin.Registry
-	token      string
-	web        string
-	agents     *agenthub.Hub
-	devices    *device.Manager
-	hosts      *host.Service
-	remoteHost string
-	socket     socketState
-	handler    http.Handler
+	store        *session.Store
+	registry     *plugin.Registry
+	token        string
+	web          string
+	agents       *agenthub.Hub
+	devices      *device.Manager
+	hosts        *host.Service
+	remoteHost   string
+	peerCIDR     *net.IPNet
+	overlayCheck func() error
+	socket       socketState
+	handler      http.Handler
 }
 
 func New(s *session.Store, r *plugin.Registry, token, web string, hubs ...*agenthub.Hub) (http.Handler, error) {
@@ -48,10 +50,19 @@ func NewWithDevices(s *session.Store, r *plugin.Registry, token, web string, hub
 	return NewWithHost(s, r, token, web, hub, devices, nil, "")
 }
 func NewWithHost(s *session.Store, r *plugin.Registry, token, web string, hub *agenthub.Hub, devices *device.Manager, hosts *host.Service, remoteHost string) (http.Handler, error) {
+	return NewWithOverlay(s, r, token, web, hub, devices, hosts, remoteHost, nil, nil)
+}
+
+// peerCIDR is only set for an explicitly validated N2N overlay. HTTP requests
+// and WSS upgrades use the direct transport peer, never proxy headers.
+func NewWithOverlay(s *session.Store, r *plugin.Registry, token, web string, hub *agenthub.Hub, devices *device.Manager, hosts *host.Service, remoteHost string, peerCIDR *net.IPNet, overlayCheck func() error) (http.Handler, error) {
+	if peerCIDR != nil && remoteHost == "" {
+		return nil, errors.New("overlay peer policy requires exact remote Host")
+	}
 	if len(token) < 32 || len(token) > 256 || strings.ContainsAny(token, "\r\n\t ") {
 		return nil, errors.New("owner token must contain 32–256 non-whitespace characters")
 	}
-	g := &Gateway{store: s, registry: r, token: token, web: web, agents: hub, devices: devices, hosts: hosts, remoteHost: remoteHost}
+	g := &Gateway{store: s, registry: r, token: token, web: web, agents: hub, devices: devices, hosts: hosts, remoteHost: remoteHost, peerCIDR: peerCIDR, overlayCheck: overlayCheck}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", g.health)
 	m.HandleFunc("GET /api/v1/host", g.anyAuth(g.hostInfo))
@@ -102,11 +113,24 @@ func NewWithHost(s *session.Store, r *plugin.Registry, token, web string, hub *a
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' "+strings.Replace(requestOrigin(r), "http", "ws", 1)+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-		if !loopbackHost(r.Host) && (g.remoteHost == "" || r.Host != g.remoteHost || r.TLS == nil) {
+		if (g.remoteHost == "" && !loopbackHost(r.Host)) || (g.remoteHost != "" && (r.Host != g.remoteHost || r.TLS == nil)) {
 			writeError(w, 403, "invalid_host")
 			return
 		}
+		if g.peerCIDR != nil {
+			peer, _, e := net.SplitHostPort(r.RemoteAddr)
+			if e != nil || !validPeerIP(net.ParseIP(peer), g.peerCIDR) {
+				writeError(w, 403, "invalid_overlay_peer")
+				return
+			}
+		}
+		// Revalidate N2N identity on every new HTTP request / WSS handshake.
+		// A removed, renamed or reassigned interface is never silently accepted.
+		if g.overlayCheck != nil && g.overlayCheck() != nil {
+			writeError(w, 503, "overlay_interface_unavailable")
+			return
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' "+strings.Replace(requestOrigin(r), "http", "ws", 1)+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if origin := r.Header.Get("Origin"); origin != "" {
 			u, e := url.Parse(origin)
 			if e != nil || u.Scheme != strings.Split(requestOrigin(r), ":")[0] || u.Host != r.Host || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
@@ -140,7 +164,7 @@ func loopbackHost(raw string) bool {
 	return p != nil && p.IsLoopback()
 }
 
-// ValidateAddr rejects non-loopback listeners. TS-only remote transport and TLS are a future PR.
+// ValidateAddr rejects non-loopback listeners unless explicit overlay mode is selected.
 func ValidateAddr(addr string) error {
 	host, port, e := net.SplitHostPort(addr)
 	if e != nil || host == "" || port == "" {

@@ -1,20 +1,19 @@
-# ADR-001：仅使用 Tailscale / Headscale 进行远程组网
+# ADR-001：Tailscale 优先，兼容现有 N2N 私网，不自建 Relay
 
-状态：已决策（2026-12-25）
+状态：已决策（2026-12-25）；22:04 用户修订先前 TS-only 决策。
 
 ## 决策
 
-- JJRemote 不构建、不部署自有应用层 Relay Server；不为 MVP 另建 TURN 服务。
-- 开发主机和远程客户端均加入用户授权的 TS Tailnet（可用 Headscale 控制面）。Tailscale 负责地址身份、NAT 穿透、必要的 DERP 转发；我们不重复实现打洞和消息中继。
-- Web/Electron 访问 Go Gateway 的 Tailnet 地址/经用户配置的内网域名，保留应用层身份、短期授权、资源 lease、审计和 HTTPS/WSS。TS 网络隔离不能代替应用鉴权。
-- WebRTC 的信令与 2 路媒体使用 Tailnet 可达地址，实际候选、连接、码率和延迟须在两台主机及手机实测。如 TS 走 DERP，显示链路/媒体质量而不是增加不可控的自建代理。
-- 原始 ADB 5037/5555、Telnet、Codex RPC、COM 控制、媒体服务管理口不暴露给网页或公网；Gateway 按授权代理。没有 TS 连通性则告知用户接入其 Tailnet，不自动启用公网隧道。
-- 本机开发默认 127.0.0.1。部署者显式绑定已验证 Tailnet 接口，TLS 证书正确校验，控制接口无默认匿名访问。
+- Tailscale / Headscale 是首选远程组网，使用已有地址、ACL、NAT 穿透、必要时 DERP。另支持用户已部署的 N2N 私有 overlay，静态地址配置由用户现有 N2N 工具负责。JJRemote 不开发、安装或配置任何 Relay Server、N2N supernode 或额外 TURN。
+- 控制、日志、文件和媒体使用相同的应用层身份、权限、TLS、审计和独占写租约。网络路径不是登录凭据。Web/Electron 以直接 HTTPS/WSS URL 访问 Gateway；不区分原生 Agent 协议的上游网络。
+- 默认 127.0.0.1。远程必须显式选择一种 overlay 模式。TS 校验本机实际 Tailscale IP 和精确 Host；N2N 要求操作员明确指定已受控的现有接口名、唯一静态 IPv4 地址及精确 /24 到 /30 子网，不把整个 11/8 或任意公网地址视为私网。
+- N2N 在启动及每次新 HTTP 请求/WSS 握手时校验实际接口处于 UP、非 loopback、地址唯一且掩码/网络匹配；直接来源 IP 必须属于显式子网，拒绝伪造代理头、其他网段、广播/网段地址、无 TLS、错误 Host/Origin。接口不匹配则拒绝，不更改系统接口、路由、hosts、ACL、防火墙。配置人必须确认接口确是现有受控 N2N overlay；应用不宣称能验证驱动/社区成员身份或控制操作系统入站路由。
+- 真实 HTTPS/WSS 与 WebRTC 仍要求正确 TLS 证书、应用鉴权、会话范围、网络 ACL；不开放原始 ADB、Telnet、Agent RPC 或媒体设备端口到公网。
+- 媒体后续单独验证：TS 路径记录 direct/DERP，N2N 路径记录实际 edge/supernode 可达性与 ICE、解码、延迟，不用任何模拟媒体证明真机连通。跨主机/手机验收仅在用户授权的隔离网络中进行。
 
 ## 验收
 
-- DESKTOP ↔ REDMI/Mac/手机 Tailnet 内 Web、WSS、文件下载和双路 WebRTC 成功；观察 30 分钟与断网恢复。
-- 验证不同 Tailnet 身份和不同 Session 之间访问拒绝；篡改 token、跨站 WebSocket、原始设备端口访问、过期 lease 不能取得控制权。
-- 按实际网络条件记录 TS 直连/DERP、ICE 成功、有效带宽、画面延迟，网络不满足时明确提示和降码率，不擅自开放端口。
+- 本地默认启动、受控合成 TS/N2N 地址/接口验证、HTTPS Host/Origin、直接来源、scope/RBAC 与租约拒绝；错误配置无 listener。
+- 独立隔离的真实 TS 与 N2N 联调，桌面/手机跨机 HTTPS/WSS、恢复、未来文件与双路视频另验。不擅自绑定公司共享地址或创建网络。
 
-参考：[Tailscale 文档](https://tailscale.com/kb/)、[Headscale](https://github.com/juanfont/headscale)、[MediaMTX WebRTC](https://mediamtx.org/docs/read/webrtc)。
+参考：[Tailscale](https://tailscale.com/kb/) · [Headscale](https://github.com/juanfont/headscale) · [N2N](https://github.com/ntop/n2n) · [MediaMTX WebRTC](https://mediamtx.org/docs/read/webrtc)。

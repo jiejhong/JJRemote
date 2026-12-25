@@ -4,7 +4,7 @@
 
 ## 1. 第一层：连接研发主机
 
-- 每台研发主机运行一个 JJRemote Gateway；客户端从 Tailscale/Headscale 私网访问该主机 HTTPS/WSS 服务。V1 通过输入配置的 TS IP 或 MagicDNS/Headscale DNS 名称与服务端口；DNS 依赖具体 Tailnet 配置。例：`https://desktop.<tailnet-domain>:<port>`（示意，不能当作真实地址）。使用正确证书验证，不能跳过 TLS。默认开发监听 loopback，真实远程部署只绑定授权 TS 接口，仍须应用身份/权限/审计；TS IP不是登录凭据。
+- 每台研发主机运行一个 JJRemote Gateway。Tailscale/Headscale 优先，也可由用户选定现有 N2N overlay；客户端直接填写 HTTPS URL（TS IP / MagicDNS 或 N2N 静态 IP / 受信 DNS 名称及服务端口）。示意：`https://desktop.<tailnet-domain>:<port>`。验证正确证书，不能跳过 TLS；默认 local loopback，远程明确选择 TS 或 N2N，两者互斥。N2N 必须明确实际接口名/IPv4/CIDR，不接受默认公网监听或自动网络修改。overlay IP 不是登录凭据；仍需应用身份、权限、审计。
 - Host 列表保存显式添加的主机 URL、稳定 Host ID、显示名、协议版本、能力和在线状态。首次认证后取得 Host ID，重新连接须验证同一 Host ID 与可信证书，地址可能改变。每台主机凭据独立，不共享长时 token；不扫网络、无需公网 IP/端口映射、自研 Relay/TURN。后续可提供短时一次性配对码/二维码，仅在批准的主机与权限范围内。
 - Host API `GET /api/v1/host` 返回鉴权后的身份、版本和能力；`GET /api/v1/agents` 返回已配置的 engine、版本、状态、授权 profile/workspace 及 discover/read/attach/stream/send/interrupt/approval 能力。已安装但未配置或未登录、版本不支持、启动失败要明确标记，不能声称在线。探测只读，不为列举而自动启动所有 Agent 或向用户个人登录目录搜索敏感历史。
 
@@ -43,3 +43,5 @@ UI 主路径：`主机列表 → 选主机 → Agent 列表 → 原生 Session/�
 5. 使用 PR5 已验证的 snapshot watermark、WSS/REST 回放和 stable requestID；测试重连、重复消息、事件缺口、Observer 慢客户端不阻塞 debug。权限检查在 Gateway，包含 REST 与 WSS 命令路径。用 CI、真实浏览器和真实 CLI 逐项验收，不声称未测的实际个人 Desktop/TUI 已可接管。
 
 目标体验：手机或者电脑选择一台研发主机，准确显示可用 Agent 和它的现有原生会话；选中原来的 Session 后，在明确旁观/调试模式下看实时进度或继续研发，不需要每次另开新线程，也不用切换到物理研发主机桌面。
+
+PR9 新增 [N2N 精确接口配置](verification/pr9-n2n-overlay.md)，不改变 HostID/engine/profile/nativeID 身份、租约和 observer 权限；跨机真实验收在独立授权网络上进行。

@@ -1,6 +1,6 @@
 # JJRemote 技术设计
 
-**版本：V0.2 技术方案 / 2026-12-25，已确定 Tailscale/Headscale-only 组网。**
+**版本：V0.2 技术方案 / 2026-12-25，已确定 Tailscale/Headscale 优先、兼容现有 N2N 私网。**
 
 JJRemote 是一套面向嵌入式设备与记录仪研发的多 Agent 远程工作台。开发主机运行本地 Go 服务，手机和 PC 浏览器可以远程操作。Windows 桌面版使用 Electron 封装同一套 Web 前端。它与 JJ Mini 的定位互补：JJ Mini 在设备侧提供轻量 AI Harness，JJRemote 在研发主机侧组织 Agent、设备、终端、视频与产物。
 
@@ -42,7 +42,7 @@ flowchart TB
 - 后端：Go 单进程 Gateway（Windows 首发），SQLite WAL 持久化元数据/事件；终端、媒体等阻塞 IO 独立 goroutine/子进程；保留外部 adapter 进程隔离。
 - 本地存储：SQLite 保存实验会话/事件索引；日志和视频以原始文件/分段文件落盘，禁止把大量视频帧写进 SQLite；文件 SHA-256 校验。
 - 媒体：首版 MediaMTX 做 RTSP/RTP 等入站至 WebRTC 输出；能透传 H.264 就不转码，不兼容编码才用 FFmpeg/GStreamer 单独转码。不要把视频放在普通 JSON WebSocket 中。
-- 网络：HTTPS + WSS；仅使用已有 Tailscale/Headscale Tailnet（TS）进行远程组网。TS 处理 NAT 与 DERP 回退，JJRemote 不自研 Relay Server、不额外部署 TURN 作为首版依赖。WebRTC 在 Tailnet 上设置可达候选地址并实测；不开放公网调试口。详见 [ADR-001](adr/001-tailscale-network.md)。
+- 网络：HTTPS + WSS；首选现有 Tailscale/Headscale Tailnet（TS），兼容用户已部署 N2N overlay。TS 处理 NAT 与 DERP 回退；N2N 使用明确静态接口和子网。JJRemote 不自研 Relay Server、不额外部署 TURN 作为首版依赖。WebRTC 在选定私有 overlay 上设置可达候选地址并实测；不开放公网调试口。详见 [ADR-001](adr/001-tailscale-network.md)。
 
 # 3. 统一 Session 数据模型
 
@@ -232,7 +232,7 @@ JJRemote/
 
 # 网络架构决策
 
-**TS-only。** 用户明确不开发独立 JJRemote Relay Server。控制、文件和媒体都只在已授权的 Tailnet 内访问；本机开发默认 loopback，远程绑定 TS 接口，宿主 ACL 加应用身份/权限/TLS。TS 的点对点与 DERP 由 Tailnet 管理，应用只检测连通/带宽/延迟；无自建 Relay、无公网入口、无需公网信令。WebRTC 的 ICE 应公布 Tailnet 可达候选地址，验证点对点和 TS DERP 路径下两路视频；遇不可达先检查地址候选、ACL与设备入网，不擅自开放公网或引入 TURN。浏览器设备需加入指定 Tailnet。
+**Tailscale 优先、兼容 N2N。** 用户于 2026-12-25 22:04 修订先前 TS-only 要求，仍不开发独立 JJRemote Relay Server。控制、文件、媒体通过用户授权的现有 overlay；开发默认 loopback。TS 模式精确验证 Tailscale IP，N2N 模式要求运营方指定现有真实接口、唯一静态 IPv4 地址和 /24–/30 精确子网，启动和每次 HTTP 请求/WSS 握手再检查接口；远程必须 TLS、精确 Host/Origin、应用身份/权限/审计。N2N 直接来源 CIDR 校验不代替操作系统 ACL。两种模式互斥，无自动网络安装/路由/ACL 修改；不将 11/8 整体认作私网。媒体路由与 ICE/延迟后续分别实测；无自研 relay/TURN 或公网入口。
 
 # 10. Alma 借鉴后的工程约束（2026-12-25 确认）
 
@@ -254,12 +254,12 @@ JJRemote/
 
 - Go 和 TS 共享可版本化协议样例、schema、测试向量；若后续增加原生 UI，新增端沿用此测试矩阵。最少涵盖事件乱序和重复、旧快照晚到、切换会话、乐观气泡、删除/回滚、丢失或重复 delta、断线恢复、未确认请求、并发/权限与设备写租约。
 - 在 docs/postmortem/ 记录实际事故：版本、最小复现、影响、证据、根因或未定项、修复提交、回归测试与复测状态。在改相关模块之前检索已有复盘；新回归必须加入 CI。无证据不得捏造根因或实测通过。
-- 两路视频独立流与控制/日志事件隔离，保持既有 Tailscale/Headscale 私网，不自建 Relay Server；实际直连/DERP、WHEP/ICE、解码与时延必须验证。
+- 两路视频独立流与控制/日志事件隔离，保持既有 Tailscale/Headscale 或明确授权 N2N 私网，不自建 Relay Server；实际直连/DERP、WHEP/ICE、解码与时延必须验证。
 
 ## 10.4 UI 技术选型
 
-V1 保留 React/TypeScript，Electron 使用同一套 Web build 的瘦壳。Alma 原生 Go/MyGo 与 WASM 是后续性能对比对象；不提前引入第二套 UI、不盲目迁移。基于真实双视频+Agent+串口负载比较启动时间、内存 PSS/RSS、CPU/GPU、帧率、输入延迟、移动端与插件开发成本，再决定是否调整。TS-only 网络决策不受此选型影响。
+V1 保留 React/TypeScript，Electron 使用同一套 Web build 的瘦壳。Alma 原生 Go/MyGo 与 WASM 是后续性能对比对象；不提前引入第二套 UI、不盲目迁移。基于真实双视频+Agent+串口负载比较启动时间、内存 PSS/RSS、CPU/GPU、帧率、输入延迟、移动端与插件开发成本，再决定是否调整。Tailscale 优先及现有 N2N 兼容的网络决策不受此选型影响。
 
 # 11. 主机和原生会话双层连接（用户确认 2026-12-25）
 
-[Host / Agent / Native Session 浏览器设计](host-session-browser.md) 为独立模块，区分 Host 地址与鉴权、Engine 能力发现、原生 Session 连接。身份为 hostId + engine + profileScopeId + nativeSessionId；连接必须附着原 ID，不自动换线程。用户明确要求两种模式：调试模式，每条原生 Session 在 Gateway 参控入口最多一个持有独占写租约的客户端；旁观模式，多用户仅实时观看，禁止交互注入、审批、中断及状态修改。授权和写租约 (fence) 由 Gateway 执行，原生 TUI/Desktop 若无法安全协调独占控制，只能旁观或提示不支持调试。客户端关闭不杀后台任务，未知请求不盲重发。使用已有 TS-only、事件账本、游标回放和权限体系。
+[Host / Agent / Native Session 浏览器设计](host-session-browser.md) 为独立模块，区分 Host 地址与鉴权、Engine 能力发现、原生 Session 连接。身份为 hostId + engine + profileScopeId + nativeSessionId；连接必须附着原 ID，不自动换线程。用户明确要求两种模式：调试模式，每条原生 Session 在 Gateway 参控入口最多一个持有独占写租约的客户端；旁观模式，多用户仅实时观看，禁止交互注入、审批、中断及状态修改。授权和写租约 (fence) 由 Gateway 执行，原生 TUI/Desktop 若无法安全协调独占控制，只能旁观或提示不支持调试。客户端关闭不杀后台任务，未知请求不盲重发。使用已有受控 TS/N2N overlay、事件账本、游标回放和权限体系。

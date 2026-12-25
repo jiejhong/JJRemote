@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -94,23 +95,63 @@ func TestScopedWSSReplay(t *testing.T) {
 	if e = c.ReadJSON(&frame); e != nil || frame.Type != "ready" || frame.SessionID != a.ID {
 		t.Fatal(frame, e)
 	}
+	// The stream page grouping is not the protocol guarantee; exact contiguous
+	// sequence/identity and cursor are. Actively force both delivery patterns.
+	readEvents := func(conn *websocket.Conn, after, through int64) int {
+		t.Helper()
+		cursor := after
+		pages := 0
+		kinds := []string{"panel.created", "panel.closed"}
+		for cursor < through {
+			if e := conn.ReadJSON(&frame); e != nil || frame.Type != "events" || frame.Page.AfterSeq != cursor || frame.Page.SessionID != a.ID || len(frame.Page.Events) == 0 {
+				t.Fatal(frame, e)
+			}
+			pages++
+			for _, event := range frame.Page.Events {
+				cursor++
+				if cursor > through || event.Seq != cursor || event.SessionID != a.ID || event.ID != a.ID+":"+strconv.FormatInt(cursor, 10) || event.Type != kinds[cursor-2] {
+					t.Fatal("non-contiguous or wrong event", event)
+				}
+			}
+		}
+		return pages
+	}
 	p, e := s.AddPanel(ctx, a.ID, "demo.echo", json.RawMessage("{}"))
 	if e != nil {
 		t.Fatal(e)
 	}
+	// First commit delivered before the second can exist: forced split pages.
+	if readEvents(c, 1, 2) != 1 {
+		t.Fatal("expected first committed event")
+	}
 	if e = s.SetClosed(ctx, a.ID, p.ID, true); e != nil {
 		t.Fatal(e)
 	}
-	if e = c.ReadJSON(&frame); e != nil || frame.Type != "events" || len(frame.Page.Events) != 2 || frame.Page.AfterSeq != 1 || frame.Page.Events[1].ID != a.ID+":3" {
-		t.Fatal(frame, e)
+	if readEvents(c, 2, 3) != 1 {
+		t.Fatal("expected second committed event")
 	}
 	c.Close()
+
+	// Both entries now durable before connecting: the same two entries replay
+	// in one page, with identical order/IDs and no missing or repeated event.
+	all := open(a.ID, ticket(a.ID, 1, owner, origin, 201), origin, 101)
+	defer all.Close()
+	if e = all.ReadJSON(&frame); e != nil || frame.Type != "ready" || frame.SessionID != a.ID {
+		t.Fatal(frame, e)
+	}
+	if readEvents(all, 1, 3) != 1 {
+		t.Fatal("expected replay of both committed events in one bounded page")
+	}
+	all.Close()
+
 	tok = ticket(a.ID, 2, owner, origin, 201)
 	c2 := open(a.ID, tok, origin, 101)
 	defer c2.Close()
-	_ = c2.ReadJSON(&frame)
-	if e = c2.ReadJSON(&frame); e != nil || len(frame.Page.Events) != 1 || frame.Page.Events[0].Type != "panel.closed" {
+	if e = c2.ReadJSON(&frame); e != nil || frame.Type != "ready" || frame.SessionID != a.ID {
 		t.Fatal(frame, e)
+	}
+	if readEvents(c2, 2, 3) != 1 {
+		t.Fatal("expected exact cursor replay")
 	}
 	// Read-only transport rejects client application frames, and a writer never waits for a slow reader.
 	if e = c2.WriteMessage(websocket.TextMessage, []byte("not a command")); e != nil {
