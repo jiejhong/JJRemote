@@ -1,3 +1,4 @@
+import {ArtifactBrowser} from './ArtifactPanel';
 import {secureRequestID} from '../sdk/uuid';
 import {useState,useEffect,useRef} from 'react';
 import {WorkbenchAPI,APIError} from '../sdk/api';
@@ -62,6 +63,7 @@ export function HostBrowser({api,info}:{api:WorkbenchAPI;info:HostInfo}){
    <button data-testid="host-read-history" disabled={busy} onClick={read}>读取原生历史</button>{history.map(i=><div key={i.id} className="history-item" data-testid="host-history"><small>{i.type} · {i.turnId}</small><p>{i.text}</p></div>)}
    {connection.mode==='debug'&&<><button disabled={busy||Boolean(current&&current.status!=='uncertain')} onClick={()=>void command(()=>api.nativeResume(connection))}>恢复原生线程</button><button disabled={busy||current?.status!=='running'||!current.nativeTurnId} onClick={()=>current&&void command(()=>api.nativeInterrupt(connection,current.id))}>中断本轮</button><form className="native-composer" onSubmit={e=>{e.preventDefault();send()}}><textarea aria-label="Host native input" value={text} maxLength={8192} onChange={e=>setText(e.target.value)}/><button disabled={busy||!!current||!text.trim()||Boolean(pending&&!retry)} type="submit">发送调试消息</button></form></>}
    {pending&&<div className="error">未确认请求 {pending}，不会自动重发。<button onClick={()=>void command(async()=>{try{await api.nativeReceipt(connection,pending);clearPending()}catch(e){if(e instanceof APIError&&e.status===404)setRetry(true);else throw e}})}>核对请求</button></div>}
+   <ArtifactBrowser key={connection.connectionId} api={api} scope={{connectionId:connection.connectionId}}/>
   </section>}
  </main>
 }

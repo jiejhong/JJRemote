@@ -64,3 +64,14 @@ export interface NativeEntry{engine:string;profileRef:string;nativeThreadId:stri
 export interface NativePage{sessions:NativeEntry[];nextCursor?:string}
 export interface NativeConnection{connectionId:string;clientConnectionId:string;hostId:string;scope:NativeScope;userId:string;mode:'debug'|'observer';leaseId?:string;fence:number;expiresInSeconds:number;binding:AgentBinding}
 export interface NativeConnectResult{connection:NativeConnection;snapshot:Snapshot;watermark:number}
+
+export type ArtifactScope={sessionId:string}|{connectionId:string};
+export interface ArtifactItem{id:string;name:string;kind:'dir'|'file';size:number;modified?:string;mime?:string;preview?:'text'|'image'|'video'}
+export interface ArtifactPage{items:ArtifactItem[];nextCursor?:number;truncated?:boolean}
+export interface ArtifactText{item:ArtifactItem;text:string;truncated:boolean}
+export interface ArtifactPanelSDK {
+ artifactList(scope:ArtifactScope,dir?:string,cursor?:number,signal?:AbortSignal):Promise<ArtifactPage>;
+ artifactMetadata(scope:ArtifactScope,id:string,signal?:AbortSignal):Promise<ArtifactItem>;
+ artifactText(scope:ArtifactScope,id:string,signal?:AbortSignal):Promise<ArtifactText>;
+ artifactBytes(scope:ArtifactScope,id:string,start?:number,end?:number,signal?:AbortSignal):Promise<ArrayBuffer>;
+}

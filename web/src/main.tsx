@@ -147,13 +147,13 @@ function App(){
       <header className="panel-header">
         <span className="drag-handle" draggable={!busy} title="拖动排序" aria-label="拖动排序" onDragStart={e=>{dragRef.current=panel.id;setDrag(panel.id);e.dataTransfer.setData('text/plain',panel.id);e.dataTransfer.effectAllowed='move'}} onDragEnd={()=>{dragRef.current='';setDrag('')}}>⠿</span>
         <div className="panel-title"><strong>{panel.config.label||manifest?.title||panel.pluginId}</strong><small>{panel.pluginId} · {panel.id.slice(0,8)}</small></div>
-        <span className={manifest?.simulated!==false&&!nativeBinding?"mock-pill":"native-pill"}>{manifest?.simulated!==false&&!nativeBinding?"模拟":"原生"}</span>
+        <span className={manifest?.simulated!==false&&!nativeBinding?"mock-pill":"native-pill"}>{registration(manifest)?.artifact?"只读":manifest?.simulated!==false&&!nativeBinding?"模拟":"原生"}</span>
         <button className="icon" aria-label="向前移动" title="向前移动" disabled={busy||index===0} onClick={()=>{const prev=active[index-1];if(prev)move(panel.id,prev.id)}}>←</button>
         <button className="icon" aria-label="向后移动" title="向后移动" disabled={busy||index===active.length-1} onClick={()=>{const next=active[index+1];if(next)move(panel.id,next.id)}}>→</button>
         <button className="icon" aria-label="关闭面板" title="关闭面板" disabled={busy} onClick={()=>void mutate(()=>api!.closed(panel.sessionId,panel.id,true))}>×</button>
       </header>
       {manifest&&Component
-        ? <Component panel={panel} binding={nativeBinding} agentApi={api!} deviceApi={api!} deviceState={deviceState} sdk={api!.panel({sessionId:panel.sessionId,instanceId:panel.id,permissions:manifest.capabilities})} busy={busy} onInvoke={mutate}/>
+        ? <Component panel={panel} binding={nativeBinding} agentApi={api!} deviceApi={api!} artifactApi={api!} deviceState={deviceState} sdk={api!.panel({sessionId:panel.sessionId,instanceId:panel.id,permissions:manifest.capabilities})} busy={busy} onInvoke={mutate}/>
         : <div className="preview-box">此插件版本暂不支持，未启动 Provider。</div>}
     </article>
   }
@@ -184,7 +184,7 @@ function App(){
             {selectedRegistration?.fields.map(f=><input key={f.key} aria-label={f.label} maxLength={f.maxLength} value={panelConfig[f.key]||''} onChange={e=>setPanelConfig(old=>({...old,[f.key]:e.target.value}))} placeholder={f.placeholder}/>)}
             {selectedRegistration?.device&&<select aria-label="Device target" value={panelConfig.targetId||""} onChange={e=>setPanelConfig(old=>({...old,targetId:e.target.value}))}><option value="">选择本机授权目标</option>{deviceTargets.filter(t=>"device."+t.kind===selectedPlugin?.id).map(t=><option key={t.id} value={t.id}>{t.label} · {t.fixture?"模拟":t.transport}{t.identity?" · "+t.identity:""}</option>)}</select>}
  {selectedRegistration?.native&&<>{engines.length>0&&<select aria-label="Engine" value={engine} onChange={e=>{setEngine(e.target.value);setNativeID("")}}>{engines.map(x=><option key={x} value={x}>{x==="codex"?"Codex":x==="claude"?"Claude Code":"OpenCode"}</option>)}</select>}<select aria-label="原生绑定方式" value={nativeMode} onChange={e=>setNativeMode(e.target.value==="attach"?"attach":"create")}><option value="create">创建新原生线程</option><option value="attach">绑定已有专用线程</option></select>{nativeMode==="attach"&&<input aria-label="原生线程 ID" placeholder="精确 native ID" value={nativeID} onChange={e=>setNativeID(e.target.value)}/>}</>}
-            <button className="primary" type="submit" disabled={busy||!selectedPlugin||(selectedRegistration?.device&&!panelConfig.targetId)||(selectedRegistration?.native&&nativeMode==="attach"&&!nativeID.trim())}>{selectedRegistration?.native?"＋ 绑定 "+(engine==="codex"?"Codex":engine==="claude"?"Claude Code":"OpenCode")+" 原生面板":selectedRegistration?.device?"新增设备面板":"＋ 新增模拟面板"}</button>
+            <button className="primary" type="submit" disabled={busy||!selectedPlugin||(selectedRegistration?.device&&!panelConfig.targetId)||(selectedRegistration?.native&&nativeMode==="attach"&&!nativeID.trim())}>{selectedRegistration?.native?"＋ 绑定 "+(engine==="codex"?"Codex":engine==="claude"?"Claude Code":"OpenCode")+" 原生面板":selectedRegistration?.device?"新增设备面板":selectedRegistration?.artifact?"＋ 新增文件面板":"＋ 新增模拟面板"}</button>
           </form>
           {active.length?<div className={'grid cols-'+snap.session.columns} data-testid="panel-grid">{active.map(renderPanel)}</div>:<div className="empty"><span>＋</span><h3>创建你的第一个面板</h3><p>试用模拟回显，多实例和布局将持久保存。</p></div>}
           {closed.length>0&&<section className="closed"><h3>已关闭面板</h3>{closed.map(p=><button className="restore" key={p.id} disabled={busy} onClick={()=>void mutate(()=>api.closed(p.sessionId,p.id,false))}>↻ 重开 {p.config.label||p.pluginId}</button>)}</section>}

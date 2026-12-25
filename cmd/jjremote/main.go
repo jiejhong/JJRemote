@@ -22,6 +22,7 @@ import (
 	"github.com/jiejhong/JJRemote/internal/agent/codex"
 	"github.com/jiejhong/JJRemote/internal/agent/opencode"
 	"github.com/jiejhong/JJRemote/internal/agenthub"
+	"github.com/jiejhong/JJRemote/internal/artifact"
 	"github.com/jiejhong/JJRemote/internal/device"
 	"github.com/jiejhong/JJRemote/internal/gateway"
 	"github.com/jiejhong/JJRemote/internal/host"
@@ -36,6 +37,7 @@ func main() {
 	}
 }
 func run() error {
+	var artifactConfig string
 	var addr, data, web, codexBin, ocBin, ocProvider, ocModel, claudeBin, claudeProvider, claudeModel, tlsCert, tlsKey, deviceConfig, hostUsers, hostName, tsHost, n2nHost, n2nInterface, n2nCIDR string
 	flag.StringVar(&addr, "addr", "127.0.0.1:8314", "literal listener IP:port (loopback default; explicit overlay flags for remote)")
 	flag.StringVar(&data, "data", ".jjremote", "private data directory")
@@ -57,6 +59,7 @@ func run() error {
 	flag.StringVar(&n2nInterface, "n2n-interface", "", "exact existing N2N overlay interface name")
 	flag.StringVar(&n2nCIDR, "n2n-cidr", "", "explicit existing N2N IPv4 overlay network /24 to /30")
 	devTSHTTP := flag.Bool("dev-ts-http", false, "development only: direct literal Tailscale IP HTTP, no TLS or proxy")
+	flag.StringVar(&artifactConfig, "artifact-config", "", "absolute private read-only artifact root allowlist")
 	flag.Parse()
 	if (tlsCert == "") != (tlsKey == "") {
 		return errors.New("both TLS flags required")
@@ -122,6 +125,10 @@ func run() error {
 	}
 	tokenPath := filepath.Join(a, "owner-token")
 	token, e := ownerToken(tokenPath)
+	if e != nil {
+		return e
+	}
+	artifacts, e := artifact.Load(artifactConfig, a)
 	if e != nil {
 		return e
 	}
@@ -199,7 +206,7 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	h, e := gateway.NewWithOverlayMode(store, reg, token, web, hub, devices, hostService, remoteHost, peerCIDR, overlayCheck, *devTSHTTP)
+	h, e := gateway.NewWithArtifacts(store, reg, token, web, hub, devices, hostService, remoteHost, peerCIDR, overlayCheck, *devTSHTTP, artifacts)
 	if e != nil {
 		return e
 	}
