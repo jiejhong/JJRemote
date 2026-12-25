@@ -87,6 +87,7 @@ stream_max_retries = 0
  });
  test('two native threads, exact history, streamed UI, same-ID restart and interrupt',async({page})=>{
   test.setTimeout(110000);
+  await page.addInitScript(()=>Object.defineProperty(crypto,'randomUUID',{value:undefined,configurable:true}));
   await page.goto(base);await page.getByLabel('Owner token').fill(token);await page.getByRole('button',{name:'连接工作台'}).click();
   const create=async(title:string)=>{
    await page.getByLabel('新 Session 名称').fill(title);await page.locator('.create button').click();

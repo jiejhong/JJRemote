@@ -1,3 +1,4 @@
+import {secureRequestID} from '../sdk/uuid';
 import {useState,useEffect,useRef} from 'react';
 import {WorkbenchAPI,APIError} from '../sdk/api';
 import type {HostInfo,EngineInfo,NativeEntry,NativeConnection,Snapshot,NativeHistoryItem} from '../sdk/types';
@@ -43,7 +44,7 @@ export function HostBrowser({api,info}:{api:WorkbenchAPI;info:HostInfo}){
  const binding=snapshot?.agents[0];const current=binding?.requests.find(r=>live.has(r.status));
  useEffect(()=>{if(pending&&binding?.requests.some(r=>r.id===pending))clearPending()},[pending,binding?.requests]);
  const command=async(action:()=>Promise<unknown>)=>{if(busy)return;setBusy(true);setError('');try{await action()}catch(x){show(x)}finally{setBusy(false)}};
- const send=()=>{if(connection?.mode!=='debug'||!text.trim()||current||pending&&!retry)return;const id=pending||crypto.randomUUID();setPending(id);setRetry(false);try{localStorage.setItem(pendingKey,id)}catch{};void command(async()=>{await api.nativeSend(connection,id,text);clearPending();setText('')})};
+ const send=()=>{if(connection?.mode!=='debug'||!text.trim()||current||pending&&!retry)return;const id=pending||secureRequestID();setPending(id);setRetry(false);try{localStorage.setItem(pendingKey,id)}catch{};void command(async()=>{await api.nativeSend(connection,id,text);clearPending();setText('')})};
  const read=()=>{if(connection)void command(async()=>{const p=await api.nativeHistory(connection,historyCursor);setHistory(old=>historyCursor?[...old,...p.items]:p.items);setHistoryCursor(p.nextCursor||'')})};
  return <main className="host-browser">
   <section className="host-card"><h2>研发主机 / Host</h2><div className="host-identity"><strong>{info.name}</strong><code data-testid="host-id">{info.hostId}</code><span>{info.principal.id} · {info.principal.role}</span></div>

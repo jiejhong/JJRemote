@@ -1,3 +1,4 @@
+import {secureRequestID} from '../sdk/uuid';
 import {useEffect,useRef,useState} from 'react';
 import type {PanelProps} from './registry';
 import {APIError} from '../sdk/api';
@@ -45,7 +46,7 @@ export function AgentChatPanel({panel,binding,agentApi,busy,onInvoke}:PanelProps
  const active=binding.requests.find(r=>liveStatuses.has(r.status));
  const send=()=>{
   if(connection?.mode!=="debug"||!text.trim()||busy||active||Boolean(pendingID&&!pendingChecked))return;
-  const rid=pendingID||crypto.randomUUID();
+  const rid=pendingID||secureRequestID();
   const request={requestId:rid,text};
   pending.current=request;setPendingID(rid);setPendingText(text);setPendingChecked(false);
   try{localStorage.setItem(key,rid)}catch{}
