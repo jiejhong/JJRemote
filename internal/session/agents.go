@@ -225,6 +225,11 @@ func (s *Store) UpdateAgentTurn(ctx context.Context, b agent.Binding, rid, turn,
 	if e != nil {
 		return e
 	}
+	// Never reopen an uncertain or completed native turn to issue a fresh
+	// interrupt based on a stale running snapshot in the HTTP handler.
+	if kind == "agent.interrupt.requested" && v.Status != "running" {
+		return ErrConflict
+	}
 	switch v.Status {
 	case "starting", "running", "interrupting", "uncertain":
 	default:
@@ -319,4 +324,15 @@ func (s *Store) AgentRequest(ctx context.Context, sid, bid, rid string) (agent.R
 		return agent.Request{}, e
 	}
 	return scanRequest(s.db.QueryRowContext(ctx, "SELECT "+reqCols+" FROM agent_requests WHERE binding_id=? AND id=?", bid, rid))
+}
+
+// InterruptRequested identifies an accepted interrupt by its exact durable
+// identity, even when the native completion outcome subsequently became unknown.
+func (s *Store) InterruptRequested(ctx context.Context, b agent.Binding, rid, turn string) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events
+ WHERE session_id=? AND instance_id=? AND type='agent.interrupt.requested'
+ AND json_extract(payload,'$.bindingId')=? AND json_extract(payload,'$.requestId')=?
+ AND json_extract(payload,'$.nativeTurnId')=?)`, b.SessionID, b.PanelID, b.ID, rid, turn).Scan(&found)
+	return found, err
 }

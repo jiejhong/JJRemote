@@ -1,4 +1,4 @@
-import type { AgentBinding, AgentRequest, NativeHistoryPage, EventPage, LabSession, Manifest, PanelContext, PanelInstance, PanelSDK, Snapshot } from './types';
+import type { DeviceTarget,DeviceLease,DeviceReceipt,DeviceLogPage,AgentBinding, AgentRequest, NativeHistoryPage, EventPage, LabSession, Manifest, PanelContext, PanelInstance, PanelSDK, Snapshot } from './types';
 
 export class APIError extends Error {
   constructor(readonly status:number, readonly code:string) { super(code); }
@@ -39,6 +39,14 @@ export class WorkbenchAPI {
   resume(sid:string,bid:string){return this.request<void>('/sessions/'+sid+'/agents/'+bid+'/resume','POST',{})}
   interrupt(sid:string,bid:string,requestId:string){return this.request<void>('/sessions/'+sid+'/agents/'+bid+'/interrupt','POST',{requestId})}
   history(sid:string,bid:string,cursor=''){return this.request<NativeHistoryPage>('/sessions/'+sid+'/agents/'+bid+'/history?cursor='+encodeURIComponent(cursor))}
+  deviceTargets(){return this.request<DeviceTarget[]>('/device-targets')}
+  private devicePath(sid:string,pid:string){return '/sessions/'+sid+'/panels/'+pid+'/device'}
+  deviceConnect(sid:string,pid:string,mode:string){return this.request<DeviceLease>(this.devicePath(sid,pid)+'/connect','POST',{mode})}
+  deviceHeartbeat(sid:string,pid:string,leaseToken:string){return this.request<void>(this.devicePath(sid,pid)+'/heartbeat','POST',{leaseToken})}
+  deviceDisconnect(sid:string,pid:string,leaseToken:string){return this.request<void>(this.devicePath(sid,pid)+'/disconnect','POST',{leaseToken})}
+  deviceWrite(sid:string,pid:string,leaseToken:string,requestId:string,data:string){return this.request<DeviceReceipt>(this.devicePath(sid,pid)+'/write','POST',{leaseToken,requestId,data})}
+  deviceLogs(sid:string,pid:string,after:number){return this.request<DeviceLogPage>(this.devicePath(sid,pid)+'/logs?after_seq='+after)}
+  deviceReceipt(sid:string,pid:string,rid:string){return this.request<DeviceReceipt>(this.devicePath(sid,pid)+'/requests/'+rid)}
   panel(context:PanelContext):PanelSDK{
     return {
       apiVersion:1,context,

@@ -95,3 +95,7 @@ See [PR4 Claude Code setup](docs/pr4-claude.md) and [verification](docs/verifica
 ## PR5: projection/reconnect reliability (Draft)
 
 The same Gateway now offers authenticated local WS/WSS event replay with REST fallback and a stable snapshot watermark. See [protocol](docs/pr5-reliability.md), [verification](docs/verification/pr5-reliability.md), and [postmortems](docs/postmortem/README.md). Default listener remains loopback-only. Explicit -tls-cert/-tls-key enable local HTTPS/WSS without enabling any relay or remote listener.
+
+## PR6: device debugging panels (Draft)
+
+Opt in with an absolute private -device-config allowlist. UART/COM, Telnet, USB ADB limited read-only actions and controlled local terminal use isolated lifecycle and single-writer leases, observers, audit/reconnect. Default does not touch hardware. See [setup and safety](docs/pr6-device-plugins.md) and [verification](docs/verification/pr6-device-plugins.md).

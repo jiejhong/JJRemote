@@ -6,14 +6,14 @@ const sorted=rows=>rows.sort((a,b)=>Number(a.closed)-Number(b.closed)||a.positio
 export function acceptSnapshot(current,incoming,sid){
  if(!incoming||incoming.schemaVersion!==1||incoming.session?.id!==sid||!safeSeq(incoming.watermark)||incoming.watermark!==incoming.session.seq||!Array.isArray(incoming.panels)||!Array.isArray(incoming.agents))return current;
  if(current?.session.id===sid&&incoming.watermark<=current.watermark)return current;
- if(incoming.panels.some(p=>p.sessionId!==sid)||incoming.agents.some(a=>a.sessionId!==sid))return current;
+ if(incoming.panels.some(p=>p.sessionId!==sid)||incoming.agents.some(a=>a.sessionId!==sid)||(incoming.devices||[]).some(d=>d.sessionId!==sid))return current;
  return clone(incoming);
 }
 export function applyPage(current,page,sid){
  if(!current||current.session.id!==sid||page?.schemaVersion!==1||page.sessionId!==sid||!safeSeq(page.afterSeq)||!safeSeq(page.latestSeq)||page.afterSeq>current.watermark||page.latestSeq<page.afterSeq||!Array.isArray(page.events))return null;
  if(page.events.some((e,i)=>e.sessionId!==sid||e.seq!==page.afterSeq+i+1||e.id!==sid+':'+e.seq)||page.afterSeq+page.events.length>page.latestSeq||page.hasMore!==(page.afterSeq+page.events.length<page.latestSeq))return null;
  if(page.latestSeq<current.watermark&&page.events.every(e=>e.seq<=current.watermark))return current;
- let next=clone(current);
+ let next=clone(current);next.devices??=[];
  for(const e of page.events){
   if(e.seq<=next.watermark)continue;
   if(e.seq!==next.watermark+1)return null;
@@ -34,6 +34,12 @@ export function applyPage(current,page,sid){
    next.session.columns=p.columns;
   }else if(e.type==='plugin.invoked'){
    if(!panel||typeof p.reply!=='string')return null;panel.lastReply=p.reply;
+  }else if(e.type==='device.created'||e.type==='device.state'||e.type==='device.log'){
+   if(!panel||!panel.pluginId.startsWith('device.'))return null;
+   const d=next.devices.find(x=>x.panelId===e.instanceId);
+   if(e.type==='device.created'){if(d||p.device?.panelId!==e.instanceId||p.device?.sessionId!==sid||p.device?.targetId!==panel.config.targetId)return null;next.devices.push(p.device)}
+   else if(e.type==='device.state'){if(!d||p.device?.panelId!==d.panelId||p.device.sessionId!==sid||p.device.targetId!==d.targetId||p.device.kind!==d.kind||p.device.logSeq!==d.logSeq)return null;const logs=d.logs;Object.assign(d,p.device,{logs})}
+   else {if(!d||p.log?.seq!==d.logSeq+1||!Number.isSafeInteger(p.log.seq))return null;d.logSeq=p.log.seq;d.logs.push(p.log);d.logs=d.logs.slice(-64)}
   }else if(e.type.startsWith('agent.')){
    const b=next.agents.find(x=>x.id===p.bindingId&&x.panelId===e.instanceId&&x.sessionId===sid);
    if(!b||!panel||typeof p.requestId!=='string')return null;

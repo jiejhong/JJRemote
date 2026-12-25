@@ -53,7 +53,7 @@ func New(entries ...Entry) (*Registry, error) {
 	r := &Registry{entries: make(map[string]Entry)}
 	for _, e := range entries {
 		m := e.Manifest
-		if !idPattern.MatchString(m.ID) || !versionPattern.MatchString(m.Version) || m.APIVersion != APIVersion || m.Kind != "panel" || m.Title == "" || m.Frontend == "" || m.Provider == "" || e.Validate == nil || (m.Simulated && e.Invoke == nil) || (!m.Simulated && (m.ID != "agent.chat" || e.Invoke != nil)) {
+		if !idPattern.MatchString(m.ID) || !versionPattern.MatchString(m.Version) || m.APIVersion != APIVersion || m.Kind != "panel" || m.Title == "" || m.Frontend == "" || m.Provider == "" || e.Validate == nil || (m.Simulated && e.Invoke == nil) || (!m.Simulated && ((m.ID != "agent.chat" && !IsDevice(m.ID)) || e.Invoke != nil)) {
 			return nil, fmt.Errorf("invalid mock manifest %q", m.ID)
 		}
 		seen := map[string]bool{}
@@ -111,6 +111,9 @@ func (r *Registry) Invoke(id, version string, config json.RawMessage, method str
 }
 
 func Builtins() (*Registry, error) { return New(DemoEntry(), AgentEntry()) }
+func BuiltinsDevices() (*Registry, error) {
+	return New(DemoEntry(), AgentEntry(), DeviceEntry("uart", "UART / COM"), DeviceEntry("telnet", "Telnet"), DeviceEntry("adb", "USB ADB"), DeviceEntry("terminal", "Local terminal"))
+}
 
 // The mock is intentionally not a device, shell or agent adapter.
 func DemoEntry() Entry {
