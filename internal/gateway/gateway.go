@@ -1,0 +1,307 @@
+// Package gateway hosts the local authenticated workbench API.
+package gateway
+
+import (
+	"bytes"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/jiejhong/JJRemote/internal/plugin"
+	"github.com/jiejhong/JJRemote/internal/session"
+)
+
+type Gateway struct {
+	store    *session.Store
+	registry *plugin.Registry
+	token    string
+	web      string
+}
+
+func New(s *session.Store, r *plugin.Registry, token, web string) (http.Handler, error) {
+	if len(token) < 32 || len(token) > 256 || strings.ContainsAny(token, "\r\n\t ") {
+		return nil, errors.New("owner token must contain 32–256 non-whitespace characters")
+	}
+	g := &Gateway{s, r, token, web}
+	m := http.NewServeMux()
+	m.HandleFunc("GET /healthz", g.health)
+	m.HandleFunc("GET /api/v1/plugins", g.authorize(g.plugins))
+	m.HandleFunc("GET /api/v1/sessions", g.authorize(g.sessions))
+	m.HandleFunc("POST /api/v1/sessions", g.authorize(g.createSession))
+	m.HandleFunc("GET /api/v1/sessions/{sid}/snapshot", g.authorize(g.snapshot))
+	m.HandleFunc("GET /api/v1/sessions/{sid}/events", g.authorize(g.events))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/panels", g.authorize(g.addPanel))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/close", g.authorize(g.closePanel))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/reopen", g.authorize(g.reopenPanel))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/invoke", g.authorize(g.invoke))
+	m.HandleFunc("PUT /api/v1/sessions/{sid}/layout", g.authorize(g.layout))
+	m.HandleFunc("/", g.static)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		if !loopbackHost(r.Host) {
+			writeError(w, 403, "invalid_host")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, e := url.Parse(origin)
+			if e != nil || u.Scheme != "http" || u.Host != r.Host || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+				writeError(w, 403, "invalid_origin")
+				return
+			}
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		m.ServeHTTP(w, r)
+	}), nil
+}
+
+func loopbackHost(raw string) bool {
+	host := raw
+	if h, _, e := net.SplitHostPort(raw); e == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if host == "localhost" {
+		return true
+	}
+	p := net.ParseIP(host)
+	return p != nil && p.IsLoopback()
+}
+
+// ValidateAddr rejects non-loopback listeners. TS-only remote transport and TLS are a future PR.
+func ValidateAddr(addr string) error {
+	host, port, e := net.SplitHostPort(addr)
+	if e != nil || host == "" || port == "" {
+		return errors.New("listen address must be a literal loopback IP and port")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return errors.New("PR1 only permits literal loopback listeners")
+	}
+	n, e := strconv.Atoi(port)
+	if e != nil || n < 0 || n > 65535 {
+		return errors.New("invalid port")
+	}
+	return nil
+}
+func (g *Gateway) authorize(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		values := r.Header.Values("Authorization")
+		if len(values) != 1 || !strings.HasPrefix(values[0], "Bearer ") || subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(values[0], "Bearer ")), []byte(g.token)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeError(w, 401, "unauthorized")
+			return
+		}
+		next(w, r)
+	}
+}
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+func writeError(w http.ResponseWriter, status int, code string) {
+	writeJSON(w, status, map[string]string{"error": code})
+}
+func resultError(w http.ResponseWriter, e error) {
+	switch {
+	case errors.Is(e, session.ErrNotFound):
+		writeError(w, 404, "not_found")
+	case errors.Is(e, session.ErrInvalid):
+		writeError(w, 400, "invalid_input")
+	case errors.Is(e, session.ErrConflict):
+		writeError(w, 409, "state_conflict")
+	case errors.Is(e, session.ErrUnsupported):
+		writeError(w, 422, "unsupported")
+	default:
+		writeError(w, 500, "internal_error")
+	}
+}
+func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	typ, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if e != nil || typ != "application/json" {
+		writeError(w, 415, "expected_json")
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	wire := json.NewDecoder(r.Body)
+	var raw json.RawMessage
+	if wire.Decode(&raw) != nil || wire.Decode(new(any)) != io.EOF || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+		writeError(w, 400, "invalid_json")
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(dst) != nil || d.Decode(new(any)) != io.EOF {
+		writeError(w, 400, "invalid_json")
+		return false
+	}
+	return true
+}
+func (g *Gateway) health(w http.ResponseWriter, r *http.Request) {
+	if g.store.Ping(r.Context()) != nil {
+		writeError(w, 503, "unavailable")
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "ok"})
+}
+func (g *Gateway) plugins(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, g.registry.List())
+}
+func (g *Gateway) sessions(w http.ResponseWriter, r *http.Request) {
+	x, e := g.store.List(r.Context())
+	if e != nil {
+		resultError(w, e)
+		return
+	}
+	writeJSON(w, 200, x)
+}
+func (g *Gateway) createSession(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Title string `json:"title"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	x, e := g.store.Create(r.Context(), in.Title)
+	if e != nil {
+		resultError(w, e)
+		return
+	}
+	writeJSON(w, 201, x)
+}
+func (g *Gateway) snapshot(w http.ResponseWriter, r *http.Request) {
+	x, e := g.store.Snapshot(r.Context(), r.PathValue("sid"))
+	if e != nil {
+		resultError(w, e)
+		return
+	}
+	writeJSON(w, 200, x)
+}
+func (g *Gateway) events(w http.ResponseWriter, r *http.Request) {
+	after := int64(0)
+	q := r.URL.Query()
+	if v, ok := q["after_seq"]; ok {
+		if len(v) != 1 {
+			writeError(w, 400, "invalid_cursor")
+			return
+		}
+		var e error
+		after, e = strconv.ParseInt(v[0], 10, 64)
+		if e != nil || after < 0 {
+			writeError(w, 400, "invalid_cursor")
+			return
+		}
+	}
+	x, e := g.store.Events(r.Context(), r.PathValue("sid"), after)
+	if e != nil {
+		resultError(w, e)
+		return
+	}
+	writeJSON(w, 200, x)
+}
+func (g *Gateway) addPanel(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		PluginID string          `json:"pluginId"`
+		Config   json.RawMessage `json:"config"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	x, e := g.store.AddPanel(r.Context(), r.PathValue("sid"), in.PluginID, in.Config)
+	if e != nil {
+		resultError(w, e)
+		return
+	}
+	writeJSON(w, 201, x)
+}
+func (g *Gateway) closePanel(w http.ResponseWriter, r *http.Request)  { g.changeClosed(w, r, true) }
+func (g *Gateway) reopenPanel(w http.ResponseWriter, r *http.Request) { g.changeClosed(w, r, false) }
+func (g *Gateway) changeClosed(w http.ResponseWriter, r *http.Request, closed bool) {
+	var empty struct{}
+	if !readJSON(w, r, &empty) {
+		return
+	}
+	e := g.store.SetClosed(r.Context(), r.PathValue("sid"), r.PathValue("pid"), closed)
+	if e != nil {
+		resultError(w, e)
+		return
+	}
+	w.WriteHeader(204)
+}
+func (g *Gateway) layout(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ExpectedSeq int64    `json:"expectedSeq"`
+		Columns     int      `json:"columns"`
+		Order       []string `json:"order"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	e := g.store.Layout(r.Context(), r.PathValue("sid"), in.ExpectedSeq, in.Columns, in.Order)
+	if e != nil {
+		resultError(w, e)
+		return
+	}
+	w.WriteHeader(204)
+}
+func (g *Gateway) invoke(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	x, e := g.store.Invoke(r.Context(), r.PathValue("sid"), r.PathValue("pid"), in.Method, in.Params)
+	if e != nil {
+		resultError(w, e)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"reply": x})
+}
+func (g *Gateway) static(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" && r.Method != "HEAD" {
+		writeError(w, 405, "method_not_allowed")
+		return
+	}
+	if g.web == "" || strings.HasPrefix(r.URL.Path, "/api/") {
+		writeError(w, 404, "not_found")
+		return
+	}
+	name := "index.html"
+	if r.URL.Path != "/" {
+		if !strings.HasPrefix(r.URL.Path, "/assets/") {
+			writeError(w, 404, "not_found")
+			return
+		}
+		name = strings.TrimPrefix(r.URL.Path, "/")
+		if !filepath.IsLocal(name) || strings.Contains(name, "\\") {
+			writeError(w, 404, "not_found")
+			return
+		}
+	}
+	path := filepath.Join(g.web, filepath.FromSlash(name))
+	fi, e := os.Stat(path)
+	if e != nil || !fi.Mode().IsRegular() {
+		writeError(w, 404, "not_found")
+		return
+	}
+	if name == "index.html" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	http.ServeFile(w, r, path)
+}

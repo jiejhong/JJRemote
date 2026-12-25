@@ -1,0 +1,53 @@
+name: Workbench CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  workbench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Go tests and vet
+        run: |
+          go test ./...
+          go vet ./...
+      - name: Go race (Linux)
+        if: runner.os == 'Linux'
+        run: go test -race ./...
+      - name: Build native Gateway
+        shell: bash
+        run: |
+          mkdir -p bin
+          if [ "$RUNNER_OS" = "Windows" ]; then go build -trimpath -o bin/jjremote.exe ./cmd/jjremote; else go build -trimpath -o bin/jjremote ./cmd/jjremote; fi
+      - name: Web build and unit tests
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npm test
+      - name: Browser dependencies (Linux)
+        if: runner.os == 'Linux'
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Browser (Windows)
+        if: runner.os == 'Windows'
+        working-directory: web
+        run: npx playwright install chromium
+      - name: Real browser acceptance
+        working-directory: web
+        run: npm run test:e2e

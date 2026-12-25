@@ -1,0 +1,39 @@
+import type { EventPage, LabSession, Manifest, PanelContext, PanelInstance, PanelSDK, Snapshot } from './types';
+
+export class APIError extends Error {
+  constructor(readonly status:number, readonly code:string) { super(code); }
+}
+
+export class WorkbenchAPI {
+  constructor(private readonly token: string) {}
+  private async request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal): Promise<T> {
+    const response=await fetch('/api/v1'+path, {
+      method, headers:{Authorization:'Bearer '+this.token,...(body!==undefined?{'Content-Type':'application/json'}:{})},
+      body:body===undefined?undefined:JSON.stringify(body),signal,cache:'no-store',credentials:'omit',
+    });
+    if(!response.ok) {
+      let code='request_failed';
+      try{code=(await response.json()).error ?? code}catch{/* no response body */}
+      throw new APIError(response.status,code);
+    }
+    return response.status===204 ? undefined as T : await response.json() as T;
+  }
+  plugins(){return this.request<Manifest[]>('/plugins')}
+  sessions(){return this.request<LabSession[]>('/sessions')}
+  create(title:string){return this.request<LabSession>('/sessions','POST',{title})}
+  snapshot(sid:string,signal?:AbortSignal){return this.request<Snapshot>('/sessions/'+sid+'/snapshot','GET',undefined,signal)}
+  events(sid:string,after:number,signal?:AbortSignal){return this.request<EventPage>('/sessions/'+sid+'/events?after_seq='+after,'GET',undefined,signal)}
+  addPanel(sid:string,pluginId:string,config:Record<string,unknown>){return this.request<PanelInstance>('/sessions/'+sid+'/panels','POST',{pluginId,config})}
+  closed(sid:string,pid:string,closed:boolean){return this.request<void>('/sessions/'+sid+'/panels/'+pid+(closed?'/close':'/reopen'),'POST',{})}
+  layout(sid:string,expectedSeq:number,columns:1|2,order:string[]){return this.request<void>('/sessions/'+sid+'/layout','PUT',{expectedSeq,columns,order})}
+  panel(context:PanelContext):PanelSDK{
+    return {
+      apiVersion:1,context,
+      invoke:(method,params)=>context.permissions.includes(method)?this.request('/sessions/'+context.sessionId+'/panels/'+context.instanceId+'/invoke','POST',{method,params}):Promise.reject(new APIError(422,'unsupported')),
+      subscribe:(topic,cursor,signal)=>{
+        if(topic!=='session.events')return Promise.reject(new Error('unsupported topic'));
+        return this.events(context.sessionId,cursor,signal);
+      }
+    }
+  }
+}
