@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/jiejhong/JJRemote/internal/agent"
+	"github.com/jiejhong/JJRemote/internal/host"
 )
 
 func agentError(w http.ResponseWriter, e error) {
@@ -50,7 +51,12 @@ func (g *Gateway) agentHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cursor := r.URL.Query().Get("cursor")
-	v, e := g.agents.History(r.Context(), r.PathValue("sid"), r.PathValue("bid"), cursor)
+	b, e := g.store.Agent(r.Context(), r.PathValue("sid"), r.PathValue("bid"))
+	if e != nil {
+		agentError(w, e)
+		return
+	}
+	v, e := g.agents.ObserveHistory(r.Context(), b, cursor)
 	if e != nil {
 		agentError(w, e)
 		return
@@ -69,9 +75,15 @@ func (g *Gateway) agentSend(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	v, fresh, e := g.agents.Send(r.Context(), r.PathValue("sid"), r.PathValue("bid"), in.RequestID, in.Text)
+	var v agent.Request
+	var fresh bool
+	e := g.ownerWrite(r, "send", in.RequestID, func(c host.Connection) error {
+		var e error
+		v, fresh, e = g.agents.Send(r.Context(), c.Binding.SessionID, c.Binding.ID, in.RequestID, in.Text)
+		return e
+	})
 	if e != nil {
-		agentError(w, e)
+		hostError(w, e)
 		return
 	}
 	code := 200
@@ -89,8 +101,8 @@ func (g *Gateway) agentResume(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &empty) {
 		return
 	}
-	if e := g.agents.Resume(r.Context(), r.PathValue("sid"), r.PathValue("bid")); e != nil {
-		agentError(w, e)
+	if e := g.ownerWrite(r, "resume", "", func(c host.Connection) error { return g.agents.Resume(r.Context(), c.Binding.SessionID, c.Binding.ID) }); e != nil {
+		hostError(w, e)
 		return
 	}
 	w.WriteHeader(204)
@@ -106,8 +118,10 @@ func (g *Gateway) agentInterrupt(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if e := g.agents.Interrupt(r.Context(), r.PathValue("sid"), r.PathValue("bid"), in.RequestID); e != nil {
-		agentError(w, e)
+	if e := g.ownerWrite(r, "interrupt", in.RequestID, func(c host.Connection) error {
+		return g.agents.Interrupt(r.Context(), c.Binding.SessionID, c.Binding.ID, in.RequestID)
+	}); e != nil {
+		hostError(w, e)
 		return
 	}
 	w.WriteHeader(204)

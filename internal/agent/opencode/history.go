@@ -190,6 +190,28 @@ func (a *Adapter) History(ctx context.Context, b agent.NativeBinding, cursor, tu
 	if e != nil {
 		return agent.HistoryPage{}, e
 	}
+	return a.historyGroups(groups, cursor, turn)
+}
+func (a *Adapter) ObserveHistory(ctx context.Context, b agent.NativeBinding, cursor string) (agent.HistoryPage, error) {
+	n, e := a.Inspect(ctx, b.ThreadID, b.Cwd)
+	if e != nil || n.NativeBinding != b {
+		return agent.HistoryPage{}, agent.ErrIdentity
+	}
+	s, e := a.get(ctx)
+	if e != nil {
+		return agent.HistoryPage{}, e
+	}
+	messages, e := a.messages(ctx, s, b.ThreadID)
+	if e != nil {
+		return agent.HistoryPage{}, e
+	}
+	groups, e := a.project(messages)
+	if e != nil {
+		return agent.HistoryPage{}, e
+	}
+	return a.historyGroups(groups, cursor, "")
+}
+func (a *Adapter) historyGroups(groups []projected, cursor, turn string) (agent.HistoryPage, error) {
 	p := agent.HistoryPage{Items: []agent.Item{}}
 	if turn != "" {
 		if cursor != "" {

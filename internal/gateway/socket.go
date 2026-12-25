@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/jiejhong/JJRemote/internal/host"
 )
 
 const socketProtocol = "jjremote.v1"
@@ -18,6 +19,8 @@ const ticketLifetime = 20 * time.Second
 
 type socketTicket struct {
 	sid, origin string
+	cid, panel  string
+	principal   host.Principal
 	after       int64
 	expires     time.Time
 }
@@ -50,6 +53,17 @@ func (g *Gateway) socketTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sid := r.PathValue("sid")
+	cid := r.PathValue("cid")
+	panel := ""
+	p := principal(r)
+	if cid != "" {
+		c, ok := g.connection(w, r)
+		if !ok {
+			return
+		}
+		sid = c.Binding.SessionID
+		panel = c.Binding.PanelID
+	}
 	if _, e := g.store.Events(r.Context(), sid, in.AfterSeq); e != nil {
 		resultError(w, e)
 		return
@@ -80,7 +94,7 @@ func (g *Gateway) socketTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok := base64.RawURLEncoding.EncodeToString(b[:])
-	g.socket.tickets[tok] = socketTicket{sid, requestOrigin(r), in.AfterSeq, now.Add(ticketLifetime)}
+	g.socket.tickets[tok] = socketTicket{sid: sid, origin: requestOrigin(r), cid: cid, panel: panel, principal: p, after: in.AfterSeq, expires: now.Add(ticketLifetime)}
 	g.socket.issued++
 	g.socket.mu.Unlock()
 	writeJSON(w, 201, map[string]any{"ticket": tok, "expiresInSeconds": int(ticketLifetime.Seconds()), "protocol": socketProtocol})
@@ -99,7 +113,7 @@ func (g *Gateway) socketEvents(w http.ResponseWriter, r *http.Request) {
 	g.socket.mu.Lock()
 	t, ok := g.socket.tickets[token]
 	delete(g.socket.tickets, token)
-	if !ok || !t.expires.After(time.Now()) || t.sid != r.PathValue("sid") || t.origin != requestOrigin(r) {
+	if !ok || !t.expires.After(time.Now()) || (t.cid != "" && t.cid != r.PathValue("cid") || t.cid == "" && (r.PathValue("cid") != "" || t.sid != r.PathValue("sid"))) || t.origin != requestOrigin(r) {
 		g.socket.mu.Unlock()
 		writeError(w, 401, "unauthorized")
 		return
@@ -151,9 +165,20 @@ func (g *Gateway) socketEvents(w http.ResponseWriter, r *http.Request) {
 	// One bounded DB page, no transaction held while sending. Slow sockets cannot
 	// block producer transactions or allocate an unbounded subscriber queue.
 	send := func() bool {
+		if t.cid != "" {
+			if g.hosts == nil {
+				return false
+			}
+			if _, e := g.hosts.Read(t.principal, t.cid); e != nil {
+				return false
+			}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		p, e := g.store.Events(ctx, t.sid, cursor)
 		cancel()
+		if t.cid != "" {
+			p = filterEvents(p, t.panel)
+		}
 		_ = c.SetWriteDeadline(time.Now().Add(3 * time.Second))
 		if e != nil {
 			_ = c.WriteJSON(map[string]any{"type": "resync", "sessionId": t.sid})

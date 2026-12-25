@@ -53,7 +53,7 @@ export function applyPage(current,page,sid){
     existing.output=append?existing.output+p.appendOutput:p.replaceOutput;
     existing.status=p.status;existing.nativeTurnId=p.nativeTurnId;existing.detail=p.detail;
    }
-  }else if(e.type!=='session.created')return null;
+  }else if(e.type!=='session.created'&&e.type!=='session.redacted')return null;
   next.session.seq=e.seq;next.watermark=e.seq;
  }
  next.panels=sorted(next.panels);return next;

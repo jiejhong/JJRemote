@@ -117,7 +117,7 @@ stream_max_retries = 0
   await expect.poll(()=>socketURLs.some(u=>u===base.replace('https:','wss:')+'/api/v1/sessions/'+sid+'/stream')).toBeTruthy();
   let release!:()=>void;const held=new Promise<void>(r=>release=r);let captured=false;
   await page.route('**/snapshot',async route=>{if(!captured&&route.request().url()===endpoint){captured=true;await held;await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(old)})}else await route.continue()});
-  const send=async(p:typeof page,text:string)=>{await p.getByLabel('原生输入').fill(text);await p.getByRole('button',{name:'发送原生消息'}).click()};
+  const send=async(p:typeof page,text:string)=>{if(await p.getByTestId("native-mode").textContent()!=="debug"){await p.getByRole("button",{name:"申请调试"}).click();await expect(p.getByTestId("native-mode")).toHaveText("debug")}await p.getByLabel('原生输入').fill(text);await p.getByRole('button',{name:'发送原生消息'}).click()};
   await send(page,'JJ-BROWSER-STALE');
   await expect(page.getByTestId('native-output').last()).toHaveText('JJ-BROWSER-STALE-PONG',{timeout:25000});
   await expect.poll(()=>captured).toBeTruthy();release();
@@ -134,6 +134,7 @@ stream_max_retries = 0
   await expect(page.getByTestId('native-output').last()).toHaveText('JJ-BROWSER-OFFLINE',{timeout:20000});
   await context.setOffline(true);await new Promise(r=>setTimeout(r,30000));await context.setOffline(false);
   await expect(page.getByTestId('native-output').last()).toHaveText('JJ-BROWSER-OFFLINE-PONG',{timeout:25000});
+  await expect(page.getByTestId('native-mode')).toHaveText('未连接',{timeout:10000});
   // Close video/browser UI, not Gateway or Agent. Keep five real minutes.
   await send(page,'JJ-BROWSER-CLOSE-OFFLINE');
   await expect(page.getByTestId('native-output').last()).toHaveText('JJ-BROWSER-CLOSE-OFFLINE',{timeout:20000});

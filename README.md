@@ -99,3 +99,6 @@ The same Gateway now offers authenticated local WS/WSS event replay with REST fa
 ## PR6: device debugging panels (Draft)
 
 Opt in with an absolute private -device-config allowlist. UART/COM, Telnet, USB ADB limited read-only actions and controlled local terminal use isolated lifecycle and single-writer leases, observers, audit/reconnect. Default does not touch hardware. See [setup and safety](docs/pr6-device-plugins.md) and [verification](docs/verification/pr6-device-plugins.md).
+
+
+See [Host / Native Session browser and scoped leases](docs/verification/pr7-host-session-browser.md) for direct HTTPS/Tailnet configuration, separate user roles, and the verification boundary.
