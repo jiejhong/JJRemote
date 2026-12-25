@@ -259,3 +259,7 @@ JJRemote/
 ## 10.4 UI 技术选型
 
 V1 保留 React/TypeScript，Electron 使用同一套 Web build 的瘦壳。Alma 原生 Go/MyGo 与 WASM 是后续性能对比对象；不提前引入第二套 UI、不盲目迁移。基于真实双视频+Agent+串口负载比较启动时间、内存 PSS/RSS、CPU/GPU、帧率、输入延迟、移动端与插件开发成本，再决定是否调整。TS-only 网络决策不受此选型影响。
+
+# 11. 主机和原生会话双层连接（用户确认 2026-12-25）
+
+[Host / Agent / Native Session 浏览器设计](host-session-browser.md) 为独立模块，区分 Host 地址与鉴权、Engine 能力发现、原生 Session 连接。身份为 hostId + engine + profileScopeId + nativeSessionId；连接必须附着原 ID，不自动换线程。用户明确要求两种模式：调试模式，每条原生 Session 在 Gateway 参控入口最多一个持有独占写租约的客户端；旁观模式，多用户仅实时观看，禁止交互注入、审批、中断及状态修改。授权和写租约 (fence) 由 Gateway 执行，原生 TUI/Desktop 若无法安全协调独占控制，只能旁观或提示不支持调试。客户端关闭不杀后台任务，未知请求不盲重发。使用已有 TS-only、事件账本、游标回放和权限体系。
