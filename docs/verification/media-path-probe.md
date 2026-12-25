@@ -4,7 +4,7 @@
 
 ## 条件
 
-- DESKTOP/测试主机与远端浏览器在同一预期 Tailscale / Headscale Tailnet，验证双方身份和路由，而不是只看域名。
+- development host/测试主机与远端浏览器在同一预期 Tailscale / Headscale Tailnet，验证双方身份和路由，而不是只看域名。
 - 单路 MediaMTX 临时实例与 H.264 Baseline (无 B-frame) 720p25 模拟源。使用测试专用 TLS 信令入口、随机授权令牌及 Tailnet 可达媒体地址；静态 UDP 候选优先，实际配置以已安装版本为准。禁止公网监听，禁止绕过 TLS。
 - 验证 MediaMTX 的 webrtcAdditionalHosts 包含 Tailnet 可达地址，媒体端口只向已授权 Tailnet 客户端开放，不公开管理接口。若现有权限不允许配置媒体端口，记录阻塞，不修改全局权限。
 

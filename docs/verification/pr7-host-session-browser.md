@@ -17,7 +17,7 @@ Operator may explicitly bind a literal locally assigned Tailscale IP using `-add
 No new relay/TURN, public listener, firewall rule, credential copy or deployment is included. Actual two-computer Tailnet WSS has not been accepted here; localhost TLS and private API acceptance do not demonstrate network reachability. No personal Desktop/TUI is taken over. Existing external sessions outside JJRemote's dedicated authorized workspaces are unavailable. Unbound Claude session takeover remains unsupported; the dedicated existing native binding can be observed or debugged. Model fixture is deterministic local test transport, not a real hosted model.
 
 ## Local verification
-REDMI Windows on real installed Agent CLIs, with isolated model fixtures:
+Windows test host Windows on real installed Agent CLIs, with isolated model fixtures:
 - native Codex, OpenCode and Claude browser suites: exact two IDs, history, streamed UI, explicit debug lease, restart/resume, interrupt (3/3 suites); workbench browser regression PASS.
 - host browser: direct TLS / actual WSS, a single selected Codex session with two independent browser observer contexts, exact A/B seed, same output in all three contexts, 3 total fixture model calls. Scoped observers cannot enumerate neighboring B or write.
 - host API: Native Codex exact two IDs during startup/restart, concurrent owner/operator debugger race (one winner), two read-only observers, non-owner scope boundaries, unrelated-panel projection redaction, real 21-second no-heartbeat expiry, higher fence, rejected stale lease, repeated accepted request no new model call (3 calls total).

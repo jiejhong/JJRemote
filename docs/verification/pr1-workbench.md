@@ -9,9 +9,9 @@
 - GitHub Actions 同一 suite Windows/Linux；Linux race。测试路径不产生私有设备/用户数据。
 
 ## 验收界限
-通过模拟工作台代表真实前后端、SQLite 和浏览器入口可用，不代表 Codex/Claude/OpenCode、真实设备、视频或 Tailscale 跨机实现。实际 DESKTOP 本机安装及后续远程验收未进行；本机测试环境为获得授权的 REDMI（Windows + Ubuntu WSL）。
+通过模拟工作台代表真实前后端、SQLite 和浏览器入口可用，不代表 Codex/Claude/OpenCode、真实设备、视频或 Tailscale 跨机实现。实际 development host 本机安装及后续远程验收未进行；本机测试环境为获得授权的 Windows test host（Windows + Ubuntu WSL）。
 
-## REDMI 实测（2026-12-25）
+## Windows test host 实测（2026-12-25）
 
 | 环境 | 实际结果 |
 | --- | --- |

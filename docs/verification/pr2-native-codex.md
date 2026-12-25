@@ -1,6 +1,6 @@
 # PR2 真实 Codex App Server 验收记录
 
-2026-12-25，REDMI 隔离测试；所有 native model 请求只进入测试启动的 127.0.0.1 Responses 流式 fixture，不使用托管模型、真实凭据、用户私人 profile、生产设备或 GooseCab。实际安装/固定版本 Codex CLI 子进程与真实编译 JJRemote Gateway、SQLite、浏览器，因此不是模拟 Codex transport。
+2026-12-25，Windows test host 隔离测试；所有 native model 请求只进入测试启动的 127.0.0.1 Responses 流式 fixture，不使用托管模型、真实凭据、用户私人 profile、生产设备或 prior native-agent integration。实际安装/固定版本 Codex CLI 子进程与真实编译 JJRemote Gateway、SQLite、浏览器，因此不是模拟 Codex transport。
 
 ## 实际 Windows 验收
 - Windows amd64 Go 1.25.5，原生 Codex CLI 0.179.0。

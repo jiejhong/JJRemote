@@ -18,15 +18,15 @@ func TestDevTailnetHostValidation(t *testing.T) {
 		addr, host string
 		tls, ok    bool
 	}{
-		{"100.64.0.16:8314", "100.64.0.16:8314", false, true},
+		{"100.127.254.16:8314", "100.127.254.16:8314", false, true},
 		{"[fd7a:115c:a1e0::10]:8314", "[fd7a:115c:a1e0::10]:8314", false, true},
-		{"100.64.0.16:8314", "100.64.0.16:8314", true, false},
-		{"100.64.0.16:8314", "desktop.invalid:8314", false, false},
-		{"100.64.0.16:8314", "100.64.0.17:8314", false, false},
-		{"100.64.0.16:8314", "100.64.0.16:8315", false, false},
-		{"100.64.0.16:8314", "localhost:8314", false, false},
-		{"0.0.0.0:8314", "100.64.0.16:8314", false, false},
-		{"11.1.1.45:8314", "11.1.1.45:8314", false, false},
+		{"100.127.254.16:8314", "100.127.254.16:8314", true, false},
+		{"100.127.254.16:8314", "fixture.invalid:8314", false, false},
+		{"100.127.254.16:8314", "100.127.254.17:8314", false, false},
+		{"100.127.254.16:8314", "100.127.254.16:8315", false, false},
+		{"100.127.254.16:8314", "localhost:8314", false, false},
+		{"0.0.0.0:8314", "100.127.254.16:8314", false, false},
+		{"192.0.2.45:8314", "192.0.2.45:8314", false, false},
 		{"198.18.1.45:8314", "198.18.1.45:8314", false, false},
 		{"127.0.0.1:8314", "127.0.0.1:8314", false, false},
 	} {
@@ -35,7 +35,7 @@ func TestDevTailnetHostValidation(t *testing.T) {
 			t.Fatalf("dev host %s %s want %v got %v", v.addr, v.host, v.ok, e)
 		}
 	}
-	if ValidateTailnetAddr("100.64.0.16:8314", "100.64.0.16:8314", false) == nil {
+	if ValidateTailnetAddr("100.127.254.16:8314", "100.127.254.16:8314", false) == nil {
 		t.Fatal("ordinary TS bypassed TLS")
 	}
 }
@@ -48,7 +48,7 @@ func TestDevTailnetHTTPDirectPolicy(t *testing.T) {
 	}
 	defer s.Close()
 	const token = "local-fixture-owner-abcdefghijklmnopqrstuvwxyz"
-	const host = "100.64.0.16:8314"
+	const host = "100.127.254.16:8314"
 	active := true
 	check := func() error {
 		if active {
@@ -60,7 +60,7 @@ func TestDevTailnetHTTPDirectPolicy(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, n2n, _ := net.ParseCIDR("11.1.1.0/24")
+	_, n2n, _ := net.ParseCIDR("192.0.2.0/24")
 	if _, e = NewWithOverlayMode(s, reg, token, "", nil, nil, nil, host, n2n, check, true); e == nil {
 		t.Fatal("dev mode accepted N2N")
 	}
@@ -79,7 +79,7 @@ func TestDevTailnetHTTPDirectPolicy(t *testing.T) {
 			req.Header.Set("Origin", origin)
 		}
 		if proxy != "" {
-			req.Header.Set(proxy, "100.64.0.3")
+			req.Header.Set(proxy, "100.127.254.3")
 		}
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
@@ -91,7 +91,7 @@ func TestDevTailnetHTTPDirectPolicy(t *testing.T) {
 		}
 		return w.Body.Bytes()
 	}
-	const peer = "100.64.0.3:54321"
+	const peer = "100.127.254.3:54321"
 	const origin = "http://" + host
 	call("GET", "/healthz", "", "", host, peer, "", nil, 200)
 	call("GET", "/api/v1/sessions", "", "", host, peer, "", nil, 401)

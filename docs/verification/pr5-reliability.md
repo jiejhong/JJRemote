@@ -1,6 +1,6 @@
 # PR5 reliability verification
 
-Local Windows REDMI and WSL Linux, dedicated loopback profiles and deterministic fixtures. No real cloud model/credentials, public exposure, production remote host, video, or device endpoints.
+Local Windows Windows test host and WSL Linux, dedicated loopback profiles and deterministic fixtures. No real cloud model/credentials, public exposure, production remote host, video, or device endpoints.
 
 - Go contract tests: shared projection-v1 fixture; concurrent SQLite mutation/read snapshot watermark consistency; paginated stable event identities; actual TLS WSS same-origin ticket auth, cross-session refusal, ticket replay refusal, reconnect cursor, read-only rejection. State and event committed together. Web reducer fixture: duplicate/out-of-order/gap/foreign/malformed version, stale snapshot ignored, exact request output and tombstone.
 - Real native browsers use actual installed/pinned CLI with fixture provider; PR1 mock and prior native adapter regression retained.
