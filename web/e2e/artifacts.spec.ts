@@ -2,7 +2,6 @@ import {test,expect,devices} from '@playwright/test';
 import {spawn,execFileSync,type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdtemp,mkdir,writeFile,readFile,copyFile,rm,realpath,link,truncate} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -14,7 +13,11 @@ const scope=(nativeSessionId:string)=>({engine:'codex',profileScopeId:'existing-
 
 test('actual scoped artifact browser, safe read-only preview and download',async({browser,page})=>{
  test.setTimeout(90000);
- const root=await realpath(await mkdtemp(path.join(tmpdir(),'jjremote-artifacts-e2e-')));
+ // Windows runners may place os.tmpdir() under AppData, which is correctly
+ // forbidden as an artifact export root. Keep the synthetic exports in an
+ // isolated, git-ignored directory inside this test checkout instead.
+ const fixtureParent=path.join(repo,'bin');await mkdir(fixtureParent,{recursive:true,mode:0o700});
+ const root=await realpath(await mkdtemp(path.join(fixtureParent,'jjremote-artifacts-e2e-')));
  const data=path.join(root,'data'),profile=path.join(root,'codex'),a=path.join(root,'alpha-exports'),b=path.join(root,'beta-exports'),lab=path.join(root,'lab-exports');
  for(const dir of [data,profile,a,b,lab])await mkdir(dir,{mode:0o700});
  await mkdir(path.join(a,'pages'));await mkdir(path.join(a,'many'));
@@ -42,7 +45,16 @@ db.commit();db.close()`,path.join(profile,'state_5.sqlite'),alpha,beta]);
  let child:ChildProcess|undefined,base:string,owner:string;
  async function start(configured:boolean){
   child=spawn(process.env.JJREMOTE_BIN||path.join(repo,'bin',process.platform==='win32'?'jjremote.exe':'jjremote'),['-addr','127.0.0.1:0','-data',data,'-web',path.join(repo,'web','dist'),'-existing-profile-config',cfg,'-host-users',users,...(configured?['-artifact-config',allow]:[])],{cwd:repo,stdio:['ignore','pipe','pipe'],windowsHide:true});
-  const proc=child;base=await new Promise<string>((resolve,reject)=>{let out='';const t=setTimeout(()=>reject(Error('startup')),20000);proc.stdout!.on('data',v=>{out+=v;const m=out.match(/http:\/\/127\.0\.0\.1:\d+/);if(m){clearTimeout(t);resolve(m[0])}});proc.once('exit',c=>{clearTimeout(t);reject(Error('gateway exit '+c))});proc.stderr!.resume()});
+  const proc=child;base=await new Promise<string>((resolve,reject)=>{let out='',err='';const stage=configured?'configured':'no-config';
+   // Keep diagnostics bounded, and print only a known category (not local paths,
+   // tokens or arbitrary process output) if startup fails.
+   const category=()=>['artifact not authorized or unsafe path','invalid artifact request','artifact view unavailable'].find(x=>err.includes(x))||'unclassified startup error';
+   const t=setTimeout(()=>reject(Error('gateway startup timeout ('+stage+'): '+category())),20000);
+   proc.stdout!.on('data',v=>{out+=v;const m=out.match(/http:\/\/127\.0\.0\.1:\d+/);if(m){clearTimeout(t);resolve(m[0])}});
+   proc.stderr!.on('data',v=>{err=(err+String(v)).slice(-4096)});
+   proc.once('close',c=>{clearTimeout(t);reject(Error('gateway exit '+c+' ('+stage+'): '+category()))});
+   proc.once('error',()=>{clearTimeout(t);reject(Error('gateway launch failed ('+stage+')'))});
+  });
   owner=(await readFile(path.join(data,'owner-token'),'utf8')).trim();
  }
  async function stop(){if(child&&child.exitCode===null&&child.signalCode===null){const done=once(child,'exit');child.kill('SIGTERM');await done}}
