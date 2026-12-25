@@ -9,14 +9,14 @@ JJRemote 的产品目标是研发主机上的统一工作台，未来可在手�
 - **一个研发 Session，多条 Agent 原生会话、多台设备、多种 Panel 实例。** 原生 session/thread ID 不替换为伪造会话。权限、断线恢复、历史和产物由主机服务管理。
 - **插件化工作台。** 每个窗口以 manifest + 前端 Panel + 后端 Provider 注册。新增设备监控、功耗/OTA/FPS 等只需增加插件，不修改工作台核心。
 - **Go 后端 + React/TypeScript Web 前端 + SQLite。** Electron 只复用 Web 前端并提供桌面外壳。
-- **TS 优先且唯一远程组网方案。** 用户现有 Tailscale / Headscale 网络负责私网连接、打洞及必要的 DERP。JJRemote 不自研 Relay Server，不部署额外 TURN 作为首版依赖；应用层仍需身份、权限、TLS、审计。两路 WebRTC 媒体走 Tailnet 可达地址，实测 ICE/延迟后处理兼容问题。
+- **Tailscale / Headscale 优先，兼容现有受控 N2N 私网。** TS 负责现有私网连接、打洞及必要 DERP；N2N 使用用户既有明确接口和静态网段。JJRemote 不自研 Relay Server，不部署额外 TURN 作为首版依赖；应用层仍需身份、权限、TLS、审计。两路 WebRTC 媒体走选定 overlay 可达地址，实测 ICE/延迟后处理兼容问题。
 - 本地真实设备与真实 Agent 适配必须独立验收。CI fixture 或模拟界面不代表设备/真实托管模型已通过。
 
 ## 文档
 
 - [技术设计与插件契约](docs/ARCHITECTURE.md)
 - [开发排期与验收标准](docs/ROADMAP.md)
-- [ADR-001：Tailscale/Headscale 组网，不开发独立 Relay](docs/adr/001-tailscale-network.md)
+- [ADR-001：Tailscale 优先、兼容 N2N，不开发独立 Relay](docs/adr/001-tailscale-network.md)
 
 ## 项目进度
 
@@ -25,9 +25,11 @@ JJRemote 的产品目标是研发主机上的统一工作台，未来可在手�
 - [x] PR5：事务事件账本、快照/增量一致性、WSS/REST 重连，不盲重发
 - [x] PR6：UART/COM、Telnet、USB ADB 受限操作和本机受控终端插件
 - [x] PR7：主机/Agent/原生 Session 浏览器、独占调试席位、多旁观者、审计和显式 Tailnet HTTPS
+- [x] PR8：macOS 原生 CLI 生命周期、可复制启动方式、三平台 CI
+- [x] PR9：受控 N2N 静态 overlay 配置及拒绝测试（真实 N2N 联调待验）
 - [ ] 真实跨主机网络与物理设备联合验收；文件产物、双路视频、Electron / 手机端待开发
 
-PR1–7 已合并。已验证 Windows/Linux 的真实原生 CLI（专用本地模型夹具）与浏览器、会话身份/历史/断线及租约隔离。实际物理设备、真实托管模型和跨机 Tailnet 不能由夹具结果代替。
+PR1–9 已实现（各 PR 的合并状态以 GitHub 为准）。已验证 Windows/Linux 的真实原生 CLI（专用本地模型夹具）与浏览器、会话身份/历史/断线及租约隔离。实际物理设备、真实托管模型和跨机 Tailnet 不能由夹具结果代替。
 
 ## 参考
 
@@ -74,7 +76,7 @@ macOS 个人已安装的 CLI 版本不一定与原生协议适配器兼容；请
 各平台默认打开 http://127.0.0.1:8314 。启动日志仅显示私有 token 文件路径，不输出 token 值。自行在本机打开该文件，将随机 owner-token 粘贴到登录页；不要发送到聊天或公开存储。随后创建 Session，新增两个模拟回显面板，拖动排序，测试关闭/重新打开。刷新后重新登录，布局/实例/回显应恢复；Ctrl+C 停止服务。
 
 - 历史数据在 data 目录的 SQLite 文件；选择当前用户私有目录，不要放共享磁盘。默认数据目录 ".jjremote"；二次启动复用同一个 data 参数。
-- 默认仅 loopback。PR7 可在独立授权的 Tailscale 地址上显式启用 TLS 和精确 Host 校验；不允许公网/通配监听，不创建 Relay/TURN，真实跨机验收待完成。
+- 默认仅 loopback。可在独立授权的现有 Tailscale 或 N2N 接口上显式启用 TLS 和精确 Host 校验，两种模式互斥；不允许默认公网/通配监听，不创建 Relay/TURN，真实跨机验收待完成。
 - Owner 可以给指定原生 Session 配置独立 debug 或 observer 身份，单调试者、多旁观者；不会直接开放任意终端、ADB 或未经授权的个人 Agent 会话。不用连接设备就可体验工作台。
 - [PR1 API、SDK、持久化和安全边界](docs/pr1-contract.md) · [验收范围](docs/verification/pr1-workbench.md)
 
@@ -120,3 +122,11 @@ Opt in with an absolute private -device-config allowlist. UART/COM, Telnet, USB 
 ## PR7 Host / 原生 Session 浏览器
 
 See [Host / Native Session browser and scoped leases](docs/verification/pr7-host-session-browser.md) for direct HTTPS/Tailnet configuration, separate user roles, and the verification boundary.
+
+## PR8 macOS
+
+见 [Mac Mini 实机验收、原生 CLI 生命周期及 UART 边界](docs/verification/pr8-macos.md)。
+
+## PR9 现有 N2N 私网
+
+Tailscale 优先；已有 N2N 的用户可显式选择 N2N。详见 [N2N 静态接口配置与安全验收边界](docs/verification/pr9-n2n-overlay.md)。此功能不安装 N2N、不分配 IP、不修改路由，不开放共享公司网进行测试。

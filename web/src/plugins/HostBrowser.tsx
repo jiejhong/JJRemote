@@ -48,7 +48,7 @@ export function HostBrowser({api,info}:{api:WorkbenchAPI;info:HostInfo}){
  return <main className="host-browser">
   <section className="host-card"><h2>研发主机 / Host</h2><div className="host-identity"><strong>{info.name}</strong><code data-testid="host-id">{info.hostId}</code><span>{info.principal.id} · {info.principal.role}</span></div>
    <div className="host-list">{hosts.map(h=><button key={h.url} onClick={()=>openHost(h)}>{h.name} · {h.hostId?'已指定 Host ID':'首次认证待绑定'}</button>)}</div>
-   <form onSubmit={e=>{e.preventDefault();addHost()}} className="add"><input aria-label="Host URL" value={url} onChange={e=>setURL(e.target.value)} placeholder="https://Tailnet-IP:port"/><input aria-label="Expected Host ID" value={pin} onChange={e=>setPin(e.target.value)} placeholder="预期 Host ID（可选）"/><button type="submit">添加主机</button></form>
+   <form onSubmit={e=>{e.preventDefault();addHost()}} className="add"><input aria-label="Host URL" value={url} onChange={e=>setURL(e.target.value)} placeholder="https://overlay-IP:port"/><input aria-label="Expected Host ID" value={pin} onChange={e=>setPin(e.target.value)} placeholder="预期 Host ID（可选）"/><button type="submit">添加主机</button></form>
    <p className="muted">不同主机独立登录，使用可信 TLS；不会传递凭据或扫描网络。</p>
   </section>
   <section className="host-card"><h2>Agent / 原生 Session</h2><div className="native-actions">{engines.map(e=><button key={e.engine} disabled={busy||e.status!=='configured'} onClick={()=>void list(e)}>{e.engine} · {e.version||e.status}</button>)}</div>

@@ -32,7 +32,7 @@
 
 ## 网络范围确认
 
-PR1 默认 loopback ；V1 真机验收采用 Tailscale/Headscale 私网，设备间直连或由现有 TS DERP 机制处理，无 JJRemote 自有 Relay Server。各端均要求 Tailnet 可达，WebRTC 候选地址设为 Tailnet 可达地址并独立测试。不要开放原始调试端口。
+PR1 默认 loopback；V1 首选 Tailscale/Headscale，兼容用户现有 N2N 私网，无 JJRemote 自有 Relay Server。N2N 显式接口和静态 CIDR 支持在 PR9 实现，只通过合成接口/拒绝测试；真实 TS/N2N 独立隔离跨机验收后再部署。WebRTC 候选地址设为实际选定 overlay 可达地址并独立测试。不要开放原始调试端口。
 
 ## 第一阶段 PR1 的可交付最小范围
 
