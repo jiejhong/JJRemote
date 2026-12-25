@@ -54,3 +54,12 @@ Go 服务、React/TypeScript Web shell、静态 manifest/统一插件 SDK、SQLi
 - [ ] 客户端关闭或断开时后台运行不中断；进程崩溃后的未知接受状态不盲重发，准确展示原生恢复边界。
 - [ ] 统一事件契约和跨端回归测试进入 CI，真实问题须有对应复盘及防复发用例。
 - [ ] 通过真实 TS direct/DERP 路径的鉴权、媒体与控制并行测试；无另建 Relay/TURN 或公网调试端口。
+
+## 新增 Host / Native Session Browser 门槛（2026-12-25 用户确认）
+
+当前 PR6 设备插件开发保持原范围。其后优先完成 [主机/原生 Session 浏览器](host-session-browser.md)，然后产物和视频插件全面接入。实际后续 PR 编号顺延。
+
+- [ ] 通过已配置 TS IP/DNS 与 HTTPS/WSS 认证连接指定研发主机，支持明确添加、保存、切换多个主机；错误 Host ID/凭据拒绝；无自建 Relay。
+- [ ] 主机 → Agent 类型 → 授权原生 Session 列表 → 点击连接现有 ID，显示已安装/可连接/忙碌/权限/不支持等实际状态，精确 attach/resume，不自动创线程替代。已有活跃外部 TUI 如无安全接口不得冒称可调试。
+- [ ] 每条原生 Session 一名调试者、多名旁观者，独占写租约及 fence 后端强制；跨 Host、跨 Session、Observer 写入、旧 lease 等负例全拒绝；两个并发申请只有一个成功，断线回收并可显式交接，后台任务继续且不重发命令。
+- [ ] 至少两台主机/三个客户端、每种引擎至少两条已存在专用原生 Session，实际 Web 界面验收，区分 fixture/hosted model/任意个人 Desktop TUI 与真实跨机可达性。
