@@ -8,7 +8,7 @@ export interface PanelInstance {
   id: string; sessionId: string; pluginId: string; pluginVersion: string;
   config: {label?: string}; position: number; closed: boolean; lastReply: string;
 }
-export interface Snapshot { session: LabSession; panels: PanelInstance[] }
+export interface Snapshot { session: LabSession; panels: PanelInstance[]; agents: AgentBinding[] }
 export interface JournalEvent {
   seq: number; sessionId: string; type: string; instanceId?: string; ts: string; payload: unknown;
 }
@@ -19,4 +19,20 @@ export interface PanelSDK {
   readonly context: PanelContext;
   invoke(method: string, params: Record<string,unknown>): Promise<{reply:string}>;
   subscribe(topic: 'session.events', cursor: number, signal?: AbortSignal): Promise<EventPage>;
+}
+
+export interface AgentBinding {
+  id:string; sessionId:string; panelId:string; engine:string; nativeThreadId:string; cwd:string;
+  profileRef:string; cliVersion:string; requests:AgentRequest[];
+}
+export interface AgentRequest {
+  id:string; bindingId:string; input:string; nativeTurnId?:string; status:string; output:string; detail?:string;
+}
+export interface NativeHistoryItem { id:string; turnId:string; type:string; clientId?:string; text?:string }
+export interface NativeHistoryPage { items:NativeHistoryItem[]; nextCursor?:string }
+export interface AgentPanelSDK {
+  send(sid:string,bid:string,requestId:string,text:string):Promise<AgentRequest>;
+  resume(sid:string,bid:string):Promise<void>;
+  interrupt(sid:string,bid:string,requestId:string):Promise<void>;
+  history(sid:string,bid:string,cursor?:string):Promise<NativeHistoryPage>;
 }

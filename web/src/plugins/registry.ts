@@ -1,25 +1,34 @@
 import type {ComponentType} from 'react';
-import type {Manifest,PanelInstance,PanelSDK} from '../sdk/types';
+import type {Manifest,PanelInstance,PanelSDK,AgentBinding,AgentPanelSDK} from '../sdk/types';
 import {DemoEchoPanel} from './DemoEchoPanel';
+import {AgentChatPanel} from './AgentChatPanel';
 
 export interface PanelProps {
   panel:PanelInstance;
   sdk:PanelSDK;
+  binding?:AgentBinding;
+  agentApi?:AgentPanelSDK;
   busy:boolean;
   onInvoke:(action:()=>Promise<unknown>)=>Promise<void>;
 }
 export interface PanelRegistration {
   component:ComponentType<PanelProps>;
+  native?:true;
   fields:readonly {key:string;label:string;placeholder:string;maxLength:number}[];
 }
-// Static frontend registration. New built-ins add their component here and
-// the backend manifest/provider; the shell never branches on plugin IDs.
+// Static frontend registration; no dynamic code execution.
 const registry:Readonly<Record<string,PanelRegistration>>=Object.freeze({
   DemoEchoPanel:{
     component:DemoEchoPanel,
     fields:[{key:'label',label:'模拟面板名称',placeholder:'面板名称（可选）',maxLength:80}],
   },
+  AgentChatPanel:{
+    component:AgentChatPanel,native:true,
+    fields:[{key:'label',label:'Codex 面板名称',placeholder:'面板名称（可选）',maxLength:80}],
+  },
 });
 export function registration(manifest?:Manifest):PanelRegistration|undefined {
-  return manifest?.apiVersion===1&&manifest.simulated&&Object.hasOwn(registry,manifest.frontend) ? registry[manifest.frontend]:undefined;
+  if(manifest?.apiVersion!==1||!Object.hasOwn(registry,manifest.frontend))return undefined;
+  const item=registry[manifest.frontend];
+  return item&&Boolean(item.native)===!manifest.simulated?item:undefined;
 }

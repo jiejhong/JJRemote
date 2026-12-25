@@ -7,7 +7,7 @@ import {contiguous,movePanel} from './shell/layout.mjs';
 import './styles.css';
 
 const labelError=(e:unknown)=>e instanceof APIError
-  ? ({unauthorized:'令牌无效，请重新登录。',invalid_input:'输入无效。',state_conflict:'状态已变化，已尝试刷新，请重试。',unsupported:'当前插件不支持此操作。',not_found:'会话或面板不存在。'}[e.code]??'请求失败（'+e.status+'）')
+  ? ({unauthorized:'令牌无效，请重新登录。',invalid_input:'输入无效。',state_conflict:'状态已变化，已尝试刷新，请重试。',unsupported:'当前插件不支持此操作。',not_found:'会话或面板不存在。',native_thread_busy:'原生线程忙，请等待。',native_thread_not_available:'原生线程不存在、身份或工作区不匹配。',native_outcome_uncertain:'原生结果未确认；请恢复原线程，不要重复发送。',native_agent_unavailable:'专用 Codex App Server 不可用。',native_protocol_unsupported:'当前 Codex 版本未验证。'}[e.code]??'请求失败（'+e.status+'）')
   : '连接失败，确认本地 Gateway 正在运行。';
 
 function App(){
@@ -21,6 +21,8 @@ function App(){
   const selectedRef=useRef('');
   const [newTitle,setNewTitle]=useState('');
   const [pluginID,setPluginID]=useState('');
+  const [nativeMode,setNativeMode]=useState<'create'|'attach'>('create');
+  const [nativeID,setNativeID]=useState('');
   const [panelConfig,setPanelConfig]=useState<Record<string,string>>({});
   const [busy,setBusy]=useState(false);
   const busyRef=useRef(false);
@@ -110,28 +112,29 @@ function App(){
   function renderPanel(panel:PanelInstance,index:number){
     const manifest=plugins.find(m=>m.id===panel.pluginId&&m.version===panel.pluginVersion);
     const Component=registration(manifest)?.component;
+    const nativeBinding=snap?.agents?.find(a=>a.panelId===panel.id);
     return <article className={'panel '+(drag===panel.id?'dragging':'')} data-testid="panel" key={panel.id}
       onDragOver={e=>{if(dragRef.current)e.preventDefault()}} onDrop={e=>{e.preventDefault();const from=dragRef.current;dragRef.current='';setDrag('');if(from)move(from,panel.id)}}>
       <header className="panel-header">
         <span className="drag-handle" draggable={!busy} title="拖动排序" aria-label="拖动排序" onDragStart={e=>{dragRef.current=panel.id;setDrag(panel.id);e.dataTransfer.setData('text/plain',panel.id);e.dataTransfer.effectAllowed='move'}} onDragEnd={()=>{dragRef.current='';setDrag('')}}>⠿</span>
         <div className="panel-title"><strong>{panel.config.label||manifest?.title||panel.pluginId}</strong><small>{panel.pluginId} · {panel.id.slice(0,8)}</small></div>
-        <span className="mock-pill">模拟</span>
+        <span className={manifest?.simulated!==false&&!nativeBinding?"mock-pill":"native-pill"}>{manifest?.simulated!==false&&!nativeBinding?"模拟":"原生"}</span>
         <button className="icon" aria-label="向前移动" title="向前移动" disabled={busy||index===0} onClick={()=>{const prev=active[index-1];if(prev)move(panel.id,prev.id)}}>←</button>
         <button className="icon" aria-label="向后移动" title="向后移动" disabled={busy||index===active.length-1} onClick={()=>{const next=active[index+1];if(next)move(panel.id,next.id)}}>→</button>
         <button className="icon" aria-label="关闭面板" title="关闭面板" disabled={busy} onClick={()=>void mutate(()=>api!.closed(panel.sessionId,panel.id,true))}>×</button>
       </header>
       {manifest&&Component
-        ? <Component panel={panel} sdk={api!.panel({sessionId:panel.sessionId,instanceId:panel.id,permissions:manifest.capabilities})} busy={busy} onInvoke={mutate}/>
+        ? <Component panel={panel} binding={nativeBinding} agentApi={api!} sdk={api!.panel({sessionId:panel.sessionId,instanceId:panel.id,permissions:manifest.capabilities})} busy={busy} onInvoke={mutate}/>
         : <div className="preview-box">此插件版本暂不支持，未启动 Provider。</div>}
     </article>
   }
   return <div className="app">
     <header className="topbar">
       <div className="brand"><span className="brandmark">JJ</span><div><h1>JJRemote</h1><p>研发工作台 / Workbench</p></div></div>
-      <div className="topright"><span className="pill">PR1 · 模拟环境</span><span className={'connection '+(status==='重连中'?'offline':'')}><i/>{status}</span>{api&&<button onClick={disconnected}>退出</button>}</div>
+      <div className="topright"><span className="pill">PR2 · 本地工作台</span><span className={'connection '+(status==='重连中'?'offline':'')}><i/>{status}</span>{api&&<button onClick={disconnected}>退出</button>}</div>
     </header>
     {!api?<main className="login"><section className="login-card">
-      <div className="eyebrow">LOCAL WORKBENCH</div><h2>进入研发工作台</h2><p>使用本地 Gateway 创建的 owner-token 登录。仅模拟插件可用，应用默认监听 loopback。</p>
+      <div className="eyebrow">LOCAL WORKBENCH</div><h2>进入研发工作台</h2><p>使用本地 Gateway 创建的 owner-token 登录。应用默认监听 loopback。仅启用的本地插件及专用原生 Agent 可用。</p>
       <form onSubmit={login}><label>Owner token<input type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} required placeholder="粘贴本机令牌"/></label><button className="primary" disabled={busy||!token.trim()} type="submit">连接工作台</button></form>
       {error&&<div role="alert" className="error">{error}</div>}
       <small>令牌仅保留在当前页面内存中，刷新后需要再次登录。</small>
@@ -140,16 +143,17 @@ function App(){
         <h2>研发 Session</h2><form onSubmit={createSession} className="create"><input aria-label="新 Session 名称" placeholder="新 Session 名称" maxLength={120} value={newTitle} onChange={e=>setNewTitle(e.target.value)}/><button className="primary" type="submit" disabled={busy||!newTitle.trim()}>＋</button></form>
         <nav aria-label="Session 列表">{sessions.map(s=><button className={'session-link '+(selected===s.id?'selected':'')} key={s.id} disabled={busy} onClick={()=>select(s.id)}><span className="session-dot"/><span>{s.title}</span><small>{s.id.slice(0,6)}</small></button>)}</nav>
         {!sessions.length&&<p className="muted">创建第一个研发 Session。</p>}
-        <div className="rail-bottom"><h3>已注册插件</h3>{plugins.map(p=><div className="plugin-entry" key={p.id}><span>{p.title}</span><small>{p.id} · v{p.version}</small><span className="mock-pill">模拟</span></div>)}<p>原生 Agent、终端、设备与媒体尚未接入。</p></div>
+        <div className="rail-bottom"><h3>已注册插件</h3>{plugins.map(p=><div className="plugin-entry" key={p.id}><span>{p.title}</span><small>{p.id} · v{p.version}</small><span className={p.simulated?"mock-pill":"native-pill"}>{p.simulated?"模拟":"原生"}</span></div>)}<p>Codex 仅专用 Profile（需显式启用）；其他 Agent、设备、媒体尚未接入。</p></div>
       </aside>
       <main className="workbench">
         {error&&<div className="error" role="alert">{error}<button onClick={()=>setError('')} aria-label="清除错误">×</button></div>}
         {snap?<><section className="work-head"><div><div className="eyebrow">SESSION / {snap.session.id.slice(0,8)}</div><h2>{snap.session.title}</h2><p>{active.length} 个打开面板 · 事件序号 <span data-testid="event-seq">{snap.session.seq}</span></p></div>
           <div className="toolbar"><button className={snap.session.columns===1?'selected':''} disabled={busy} onClick={()=>void saveLayout(active.map(p=>p.id),1)}>单列</button><button className={snap.session.columns===2?'selected':''} disabled={busy} onClick={()=>void saveLayout(active.map(p=>p.id),2)}>分屏</button></div></section>
-          <form className="add" onSubmit={e=>{e.preventDefault();if(!selectedPlugin||!selectedRegistration)return;void mutate(async()=>{const config=Object.fromEntries(selectedRegistration.fields.flatMap(f=>panelConfig[f.key]?.trim()?[[f.key,panelConfig[f.key]!.trim()]]:[]));await api.addPanel(snap.session.id,selectedPlugin.id,config);setPanelConfig({})})}}>
-            {available.length>1&&<select aria-label="选择插件" value={pluginID} disabled={busy} onChange={e=>{setPluginID(e.target.value);setPanelConfig({})}}>{available.map(m=><option key={m.id} value={m.id}>{m.title}</option>)}</select>}
+          <form className="add" onSubmit={e=>{e.preventDefault();if(!selectedPlugin||!selectedRegistration)return;void mutate(async()=>{const config=Object.fromEntries(selectedRegistration.fields.flatMap(f=>panelConfig[f.key]?.trim()?[[f.key,panelConfig[f.key]!.trim()]]:[]));if(selectedRegistration.native){await api.bindAgent(snap.session.id,nativeMode,nativeMode==='attach'?nativeID.trim():'',String(config.label||''));setNativeID('')}else await api.addPanel(snap.session.id,selectedPlugin.id,config);setPanelConfig({})})}}>
+            {available.length>1&&<select aria-label="选择插件" value={pluginID} disabled={busy} onChange={e=>{setPluginID(e.target.value);setPanelConfig({});setNativeMode("create");setNativeID("")}}>{available.map(m=><option key={m.id} value={m.id}>{m.title}</option>)}</select>}
             {selectedRegistration?.fields.map(f=><input key={f.key} aria-label={f.label} maxLength={f.maxLength} value={panelConfig[f.key]||''} onChange={e=>setPanelConfig(old=>({...old,[f.key]:e.target.value}))} placeholder={f.placeholder}/>)}
-            <button className="primary" type="submit" disabled={busy||!selectedPlugin}>＋ 新增模拟面板</button>
+            {selectedRegistration?.native&&<><select aria-label="原生绑定方式" value={nativeMode} onChange={e=>setNativeMode(e.target.value==="attach"?"attach":"create")}><option value="create">创建新原生线程</option><option value="attach">绑定已有专用线程</option></select>{nativeMode==="attach"&&<input aria-label="原生线程 ID" placeholder="精确 native UUID" value={nativeID} onChange={e=>setNativeID(e.target.value)}/>}</>}
+            <button className="primary" type="submit" disabled={busy||!selectedPlugin||(selectedRegistration?.native&&nativeMode==="attach"&&!nativeID.trim())}>{selectedRegistration?.native?"＋ 绑定 Codex 原生面板":"＋ 新增模拟面板"}</button>
           </form>
           {active.length?<div className={'grid cols-'+snap.session.columns} data-testid="panel-grid">{active.map(renderPanel)}</div>:<div className="empty"><span>＋</span><h3>创建你的第一个面板</h3><p>试用模拟回显，多实例和布局将持久保存。</p></div>}
           {closed.length>0&&<section className="closed"><h3>已关闭面板</h3>{closed.map(p=><button className="restore" key={p.id} disabled={busy} onClick={()=>void mutate(()=>api.closed(p.sessionId,p.id,false))}>↻ 重开 {p.config.label||p.pluginId}</button>)}</section>}

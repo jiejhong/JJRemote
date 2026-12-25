@@ -1,6 +1,7 @@
 name: Workbench CI
 on:
   pull_request:
+    branches: [main, "feat/**"]
   push:
     branches: [main]
 permissions:
@@ -12,6 +13,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -48,6 +50,36 @@ jobs:
         if: runner.os == 'Windows'
         working-directory: web
         run: npx playwright install chromium
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Fetch pinned native Codex CLI (isolated official npm artifact)
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/jjremote-codex-fixture"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            root="$(cygpath -u "$RUNNER_TEMP")/jjremote-codex-fixture"
+            version=0.179.0-win32-x64
+            target=x86_64-pc-windows-msvc/bin/codex.exe
+          else
+            version=0.180.0-linux-x64
+            target=x86_64-unknown-linux-musl/bin/codex
+          fi
+          mkdir -p "$root"
+          npm pack "@openai/codex@$version" --registry=https://registry.npmjs.org --pack-destination "$root" --silent
+          archive="$(find "$root" -maxdepth 1 -name '*.tgz' -print -quit)"
+          test -n "$archive"
+          tar -xzf "$archive" -C "$root"
+          binary="$root/package/vendor/$target"
+          "$binary" --version
+          if [ "$RUNNER_OS" = "Windows" ]; then binary="$(cygpath -w "$binary")"; fi
+          echo "JJREMOTE_CODEX_BIN=$binary" >> "$GITHUB_ENV"
+      - name: Actual native API and attachment acceptance
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then gateway=bin/jjremote.exe; else gateway=bin/jjremote; fi
+          python tests/native_codex_probe.py --codex "$JJREMOTE_CODEX_BIN" --gateway "$gateway" --web web/dist
       - name: Real browser acceptance
         working-directory: web
         run: npm run test:e2e

@@ -8,3 +8,8 @@
 *.db-wal
 *.db-shm
 *.exe
+
+/owner-token
+/gateway.lock
+/codex-profile/
+/agent-workspaces/

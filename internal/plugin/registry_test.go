@@ -25,7 +25,7 @@ func TestManifestValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := r.List()
-	if len(list) != 1 || !list[0].Simulated {
+	if len(list) != 2 || !list[0].Simulated || list[1].Simulated {
 		t.Fatal("mock must be explicit")
 	}
 	list[0].ConfigSchema[0] = 'x'
