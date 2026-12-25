@@ -52,11 +52,14 @@ type Panel struct {
 	LastReply     string          `json:"lastReply"`
 }
 type Snapshot struct {
-	Session Session         `json:"session"`
-	Panels  []Panel         `json:"panels"`
-	Agents  []agent.Binding `json:"agents"`
+	SchemaVersion int             `json:"schemaVersion"`
+	Watermark     int64           `json:"watermark"`
+	Session       Session         `json:"session"`
+	Panels        []Panel         `json:"panels"`
+	Agents        []agent.Binding `json:"agents"`
 }
 type Event struct {
+	ID         string          `json:"id"`
 	Seq        int64           `json:"seq"`
 	SessionID  string          `json:"sessionId"`
 	Type       string          `json:"type"`
@@ -65,9 +68,12 @@ type Event struct {
 	Payload    json.RawMessage `json:"payload"`
 }
 type EventPage struct {
-	Events    []Event `json:"events"`
-	LatestSeq int64   `json:"latestSeq"`
-	HasMore   bool    `json:"hasMore"`
+	SchemaVersion int     `json:"schemaVersion"`
+	SessionID     string  `json:"sessionId"`
+	AfterSeq      int64   `json:"afterSeq"`
+	Events        []Event `json:"events"`
+	LatestSeq     int64   `json:"latestSeq"`
+	HasMore       bool    `json:"hasMore"`
 }
 
 func Open(path string, r *plugin.Registry) (*Store, error) {
@@ -240,7 +246,7 @@ func (s *Store) Snapshot(ctx context.Context, id string) (Snapshot, error) {
 		return Snapshot{}, e
 	}
 	defer rows.Close()
-	out := Snapshot{Session: x, Panels: []Panel{}}
+	out := Snapshot{SchemaVersion: 1, Watermark: x.Seq, Session: x, Panels: []Panel{}}
 	for rows.Next() {
 		p, e := scanPanel(rows)
 		if e != nil {
@@ -282,13 +288,19 @@ func (s *Store) Events(ctx context.Context, id string, after int64) (EventPage, 
 		return EventPage{}, e
 	}
 	defer rows.Close()
-	page := EventPage{Events: []Event{}, LatestSeq: latest}
+	page := EventPage{SchemaVersion: 1, SessionID: id, AfterSeq: after, Events: []Event{}, LatestSeq: latest}
+	bytes := 0
 	for rows.Next() {
 		var x Event
 		var p string
 		if e = rows.Scan(&x.Seq, &x.SessionID, &x.Type, &x.InstanceID, &x.TS, &p); e != nil {
 			return EventPage{}, e
 		}
+		if len(page.Events) > 0 && bytes+len(p) > 512<<10 {
+			break
+		}
+		bytes += len(p)
+		x.ID = fmt.Sprintf("%s:%d", x.SessionID, x.Seq)
 		x.Payload = json.RawMessage(p)
 		page.Events = append(page.Events, x)
 	}
@@ -296,11 +308,25 @@ func (s *Store) Events(ctx context.Context, id string, after int64) (EventPage, 
 		return EventPage{}, e
 	}
 	rows.Close()
+	for i, x := range page.Events {
+		if x.Seq != after+int64(i)+1 {
+			return EventPage{}, ErrConflict
+		}
+	}
 	page.HasMore = after+int64(len(page.Events)) < latest
 	return page, tx.Commit()
 }
 func event(ctx context.Context, tx *sql.Tx, sid, kind, pid string, payload any) error {
 	body, e := json.Marshal(payload)
+	if e != nil {
+		return e
+	}
+	var v map[string]any
+	if e = json.Unmarshal(body, &v); e != nil {
+		return e
+	}
+	v["projectionVersion"] = 1
+	body, e = json.Marshal(v)
 	if e != nil {
 		return e
 	}

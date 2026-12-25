@@ -91,3 +91,7 @@ Claude Code 2.1.353 uses a dedicated native stream-json conversation in the same
 Opt in with an absolute `-claude-bin`, explicit loopback `-claude-provider http://127.0.0.1:PORT` (no /v1 suffix) and `-claude-model claude-sonnet-4-6`.
 No personal Claude settings or credentials are loaded; use a separate private data directory and an Anthropic-compatible local endpoint.
 See [PR4 Claude Code setup](docs/pr4-claude.md) and [verification](docs/verification/pr4-native-claude.md).
+
+## PR5: projection/reconnect reliability (Draft)
+
+The same Gateway now offers authenticated local WS/WSS event replay with REST fallback and a stable snapshot watermark. See [protocol](docs/pr5-reliability.md), [verification](docs/verification/pr5-reliability.md), and [postmortems](docs/postmortem/README.md). Default listener remains loopback-only. Explicit -tls-cert/-tls-key enable local HTTPS/WSS without enabling any relay or remote listener.

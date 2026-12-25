@@ -34,7 +34,7 @@ func main() {
 	}
 }
 func run() error {
-	var addr, data, web, codexBin, ocBin, ocProvider, ocModel, claudeBin, claudeProvider, claudeModel string
+	var addr, data, web, codexBin, ocBin, ocProvider, ocModel, claudeBin, claudeProvider, claudeModel, tlsCert, tlsKey string
 	flag.StringVar(&addr, "addr", "127.0.0.1:8314", "literal loopback listen address")
 	flag.StringVar(&data, "data", ".jjremote", "private data directory")
 	flag.StringVar(&web, "web", "web/dist", "built web assets directory")
@@ -45,7 +45,12 @@ func run() error {
 	flag.StringVar(&ocBin, "opencode-bin", "", "absolute OpenCode 2.0.29 native binary")
 	flag.StringVar(&ocProvider, "opencode-provider", "", "explicit loopback OpenAI-compatible /v1 endpoint (no ambient credentials)")
 	flag.StringVar(&ocModel, "opencode-model", "", "explicit local provider model ID")
+	flag.StringVar(&tlsCert, "tls-cert", "", "optional local TLS certificate PEM")
+	flag.StringVar(&tlsKey, "tls-key", "", "optional local TLS private key PEM")
 	flag.Parse()
+	if (tlsCert == "") != (tlsKey == "") {
+		return errors.New("both TLS flags required")
+	}
 	if err := gateway.ValidateAddr(addr); err != nil {
 		return err
 	}
@@ -141,6 +146,9 @@ func run() error {
 	}
 	defer ln.Close()
 	server := http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+	if closer, ok := h.(interface{ CloseStreams() }); ok {
+		server.RegisterOnShutdown(closer.CloseStreams)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	shutdownDone := make(chan struct{})
@@ -151,8 +159,16 @@ func run() error {
 		defer c()
 		_ = server.Shutdown(sh)
 	}()
-	fmt.Printf("JJRemote PR3 模拟工作台 http://%s\nOwner token file: %s\n", ln.Addr(), tokenPath)
-	e = server.Serve(ln)
+	scheme := "http"
+	if tlsCert != "" {
+		scheme = "https"
+	}
+	fmt.Printf("JJRemote PR5 工作台 %s://%s\nOwner token file: %s\n", scheme, ln.Addr(), tokenPath)
+	if tlsCert != "" {
+		e = server.ServeTLS(ln, tlsCert, tlsKey)
+	} else {
+		e = server.Serve(ln)
+	}
 	if errors.Is(e, http.ErrServerClosed) {
 		<-shutdownDone
 		return nil

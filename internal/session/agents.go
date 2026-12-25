@@ -87,7 +87,7 @@ func (s *Store) RegisterAgent(ctx context.Context, sid, label string, b agent.Na
 	if _, e = tx.ExecContext(ctx, "INSERT INTO agent_bindings("+agentCols+") VALUES(?,?,?,?,?,?,?,?)", id, sid, pid, b.Engine, b.ThreadID, b.Cwd, b.ProfileRef, b.CLIVersion); e != nil {
 		return agent.Binding{}, e
 	}
-	if e = event(ctx, tx, sid, "agent.bound", pid, map[string]string{"bindingId": id, "nativeThreadId": b.ThreadID, "engine": b.Engine}); e != nil {
+	if e = event(ctx, tx, sid, "agent.bound", pid, map[string]any{"bindingId": id, "nativeThreadId": b.ThreadID, "engine": b.Engine, "binding": x, "panel": Panel{ID: pid, SessionID: sid, PluginID: "agent.chat", PluginVersion: entry.Manifest.Version, Config: cfg, Position: pos}}); e != nil {
 		return agent.Binding{}, e
 	}
 	return x, tx.Commit()
@@ -194,7 +194,7 @@ func (s *Store) BeginAgentRequest(ctx context.Context, sid, id, rid, input strin
 	if _, e = tx.ExecContext(ctx, "INSERT INTO agent_requests("+reqCols+",created_at) VALUES(?,?,?,?,?,?,?,?)", rid, id, input, "", v.Status, "", "", now()); e != nil {
 		return agent.Request{}, false, e
 	}
-	if e = event(ctx, tx, sid, "agent.request.accepted", b.PanelID, map[string]string{"bindingId": id, "requestId": rid}); e != nil {
+	if e = event(ctx, tx, sid, "agent.request.accepted", b.PanelID, map[string]any{"bindingId": id, "requestId": rid, "request": v}); e != nil {
 		return agent.Request{}, false, e
 	}
 	return v, true, tx.Commit()
@@ -214,6 +214,13 @@ func (s *Store) UpdateAgentTurn(ctx context.Context, b agent.Binding, rid, turn,
 		return e
 	}
 	defer tx.Rollback()
+	actual, e := scanAgent(tx.QueryRowContext(ctx, "SELECT "+agentCols+" FROM agent_bindings WHERE session_id=? AND id=?", b.SessionID, b.ID))
+	if e != nil {
+		return e
+	}
+	if actual.PanelID != b.PanelID || actual.NativeBinding != b.NativeBinding {
+		return ErrConflict
+	}
 	v, e := scanRequest(tx.QueryRowContext(ctx, "SELECT "+reqCols+" FROM agent_requests WHERE binding_id=? AND id=?", b.ID, rid))
 	if e != nil {
 		return e
@@ -249,7 +256,13 @@ func (s *Store) UpdateAgentTurn(ctx context.Context, b agent.Binding, rid, turn,
 	if _, e = tx.ExecContext(ctx, "UPDATE agent_requests SET native_turn_id=?,status=?,output=?,detail=? WHERE binding_id=? AND id=?", turn, status, output, detail, b.ID, rid); e != nil {
 		return e
 	}
-	if e = event(ctx, tx, b.SessionID, kind, b.PanelID, map[string]string{"bindingId": b.ID, "requestId": rid, "nativeTurnId": turn, "status": status, "delta": bounded(delta, 4096), "detail": detail}); e != nil {
+	patch := map[string]any{"bindingId": b.ID, "requestId": rid, "nativeTurnId": turn, "status": status, "detail": detail, "delta": bounded(delta, 4096)}
+	if strings.HasPrefix(output, v.Output) {
+		patch["appendOutput"] = strings.TrimPrefix(output, v.Output)
+	} else {
+		patch["replaceOutput"] = output
+	}
+	if e = event(ctx, tx, b.SessionID, kind, b.PanelID, patch); e != nil {
 		return e
 	}
 	return tx.Commit()
@@ -294,7 +307,7 @@ func (s *Store) MarkInterruptedByRestart(ctx context.Context) error {
 		if _, e = tx.ExecContext(ctx, "UPDATE agent_requests SET status='uncertain',detail='gateway restarted; inspect native history; not replayed' WHERE binding_id=? AND id=?", x.bid, x.rid); e != nil {
 			return e
 		}
-		if e = event(ctx, tx, x.sid, "agent.request.uncertain", x.pid, map[string]string{"bindingId": x.bid, "requestId": x.rid, "nativeTurnId": x.turn}); e != nil {
+		if e = event(ctx, tx, x.sid, "agent.request.uncertain", x.pid, map[string]any{"bindingId": x.bid, "requestId": x.rid, "nativeTurnId": x.turn, "status": "uncertain", "detail": "gateway restarted; inspect native history; not replayed", "appendOutput": ""}); e != nil {
 			return e
 		}
 	}

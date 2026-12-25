@@ -28,6 +28,8 @@ type Gateway struct {
 	token    string
 	web      string
 	agents   *agenthub.Hub
+	socket   socketState
+	handler  http.Handler
 }
 
 func New(s *session.Store, r *plugin.Registry, token, web string, hubs ...*agenthub.Hub) (http.Handler, error) {
@@ -45,6 +47,8 @@ func New(s *session.Store, r *plugin.Registry, token, web string, hubs ...*agent
 	m.HandleFunc("POST /api/v1/sessions", g.authorize(g.createSession))
 	m.HandleFunc("GET /api/v1/sessions/{sid}/snapshot", g.authorize(g.snapshot))
 	m.HandleFunc("GET /api/v1/sessions/{sid}/events", g.authorize(g.events))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/stream-ticket", g.authorize(g.socketTicket))
+	m.HandleFunc("GET /api/v1/sessions/{sid}/stream", g.socketEvents)
 	m.HandleFunc("POST /api/v1/sessions/{sid}/panels", g.authorize(g.addPanel))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/close", g.authorize(g.closePanel))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/reopen", g.authorize(g.reopenPanel))
@@ -54,21 +58,22 @@ func New(s *session.Store, r *plugin.Registry, token, web string, hubs ...*agent
 	m.HandleFunc("POST /api/v1/sessions/{sid}/agents", g.authorize(g.agentBind))
 	m.HandleFunc("GET /api/v1/sessions/{sid}/agents/{bid}/history", g.authorize(g.agentHistory))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/agents/{bid}/messages", g.authorize(g.agentSend))
+	m.HandleFunc("GET /api/v1/sessions/{sid}/agents/{bid}/requests/{rid}", g.authorize(g.agentRequestStatus))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/agents/{bid}/resume", g.authorize(g.agentResume))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/agents/{bid}/interrupt", g.authorize(g.agentInterrupt))
 	m.HandleFunc("/", g.static)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	g.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' "+strings.Replace(requestOrigin(r), "http", "ws", 1)+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if !loopbackHost(r.Host) {
 			writeError(w, 403, "invalid_host")
 			return
 		}
 		if origin := r.Header.Get("Origin"); origin != "" {
 			u, e := url.Parse(origin)
-			if e != nil || u.Scheme != "http" || u.Host != r.Host || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+			if e != nil || u.Scheme != strings.Split(requestOrigin(r), ":")[0] || u.Host != r.Host || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 				writeError(w, 403, "invalid_origin")
 				return
 			}
@@ -77,12 +82,18 @@ func New(s *session.Store, r *plugin.Registry, token, web string, hubs ...*agent
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		m.ServeHTTP(w, r)
-	}), nil
+	})
+	return g, nil
 }
 
 func loopbackHost(raw string) bool {
 	host := raw
 	if h, _, e := net.SplitHostPort(raw); e == nil {
+		if _, port, x := net.SplitHostPort(raw); x != nil {
+			return false
+		} else if n, x := strconv.Atoi(port); x != nil || n < 1 || n > 65535 {
+			return false
+		}
 		host = h
 	}
 	host = strings.Trim(host, "[]")
@@ -321,3 +332,5 @@ func (g *Gateway) static(w http.ResponseWriter, r *http.Request) {
 	}
 	http.ServeFile(w, r, path)
 }
+
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) { g.handler.ServeHTTP(w, r) }
