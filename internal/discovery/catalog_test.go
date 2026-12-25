@@ -69,7 +69,7 @@ func TestCatalogRealMetadataScopeAndPagination(t *testing.T) {
 		t.Fatalf("scope invalid: %v", e)
 	}
 	r := scoped.Sessions[0]
-	if r.DebugAvailable || r.ObserverAvailable || r.Managed || !r.CatalogOnly || r.Status != "external_archived" {
+	if r.DebugAvailable || !r.ObserverAvailable || r.Managed || !r.CatalogOnly || r.Status != "external_archived" {
 		t.Fatal("unsafe external flags")
 	}
 	data, _ := json.Marshal(a)

@@ -14,7 +14,7 @@ class RetryDirectory(tempfile.TemporaryDirectory):
                 if attempt==59: raise
                 time.sleep(.25)
 
-def seed(binary,profile,workspace,provider_port):
+def seed(binary,profile,workspace,provider_port,marker="JJ-NATIVE-ATTACH-SEED"):
     isolated={k:os.environ[k] for k in ('PATH','SystemRoot','WINDIR','SystemDrive','COMSPEC','PATHEXT','LANG','LC_ALL') if k in os.environ}
     home=profile/'home';tmp=profile/'tmp';password=uuid.uuid4().hex+uuid.uuid4().hex
     deny={'action':'*','resource':'*','effect':'deny'}
@@ -45,12 +45,12 @@ def seed(binary,profile,workspace,provider_port):
         else:raise AssertionError('isolated seed server not ready')
         n=req('POST','/api/session',{'title':'Native seed fixture','location':{'directory':str(workspace)},'agent':'jjremote-chat','model':model,'permissions':[deny]})['data']['id']
         mid='msg_seed_'+uuid.uuid4().hex
-        req('POST',f'/api/session/{n}/prompt',{'id':mid,'text':'JJ-NATIVE-ATTACH-SEED','delivery':'queue','resume':True})
+        req('POST',f'/api/session/{n}/prompt',{'id':mid,'text':marker,'delivery':'queue','resume':True})
         deadline=time.monotonic()+20
         while time.monotonic()<deadline:
             h=req('GET',f'/api/session/{n}/message?order=asc&limit=24')['data']
             if len(h)==3 and h[-1].get('outcome')=='succeeded':
-                assert h[0]['id']==mid and h[1]['content'][0]['text']=='JJ-NATIVE-ATTACH-SEED-PONG',h
+                assert h[0]['id']==mid and h[1]['content'][0]['text']==marker+'-PONG',h
                 return n
             time.sleep(.15)
         raise AssertionError('native seed generation not completed')

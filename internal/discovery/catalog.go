@@ -122,7 +122,7 @@ func (s *Service) Engines() []agenthub.EngineInfo {
 		return out
 	}
 	for _, p := range s.profiles {
-		out = append(out, agenthub.EngineInfo{Engine: p.Engine, ProfileScopeID: p.ID, Status: "configured", Label: p.Label, CatalogOnly: true, Capabilities: []string{"discover", "metadata"}})
+		out = append(out, agenthub.EngineInfo{Engine: p.Engine, ProfileScopeID: p.ID, Status: "configured", Label: p.Label, CatalogOnly: true, Capabilities: []string{"discover", "metadata", "observe_history"}})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ProfileScopeID < out[j].ProfileScopeID })
 	return out
@@ -166,7 +166,7 @@ func (r record) entry(p Profile) agenthub.NativeEntry {
 			title = title[:8]
 		}
 	}
-	return agenthub.NativeEntry{NativeSession: agent.NativeSession{NativeBinding: agent.NativeBinding{Engine: p.Engine, ProfileRef: p.ID, ThreadID: r.id, Cwd: safeMetadata(r.cwd, 1024), CLIVersion: safeMetadata(r.version, 64)}, Title: title, UpdatedAt: r.updated, Status: status, Materialized: true}, CatalogOnly: true, Source: r.source}
+	return agenthub.NativeEntry{NativeSession: agent.NativeSession{NativeBinding: agent.NativeBinding{Engine: p.Engine, ProfileRef: p.ID, ThreadID: r.id, Cwd: safeMetadata(r.cwd, 1024), CLIVersion: safeMetadata(r.version, 64)}, Title: title, UpdatedAt: r.updated, Status: status, Materialized: true}, CatalogOnly: true, Source: r.source, ObserverAvailable: true}
 }
 func permit(allowed map[string]bool, id string) bool { return allowed == nil || allowed[id] }
 func (s *Service) Catalog(ctx context.Context, engine, scope, cursor string, allowedIDs []string, owner bool) (agenthub.NativePage, error) {
@@ -479,17 +479,37 @@ func opencode(ctx context.Context, p Profile, allowed map[string]bool) ([]record
 		return nil, e
 	}
 	defer db.Close()
-	c, e := columns(ctx, db, "session")
-	if e != nil || !c["id"] {
+
+	// 2.0.29 uses session_v2; releases such as v1.2.0 use session.
+	// A migrated profile may contain both; favor the current schema on
+	// duplicate ID while never reading message/part bodies for the directory.
+	var rows []record
+	found := false
+	for _, table := range []string{"session_v2", "session"} {
+		c, e := columns(ctx, db, table)
+		if e != nil {
+			return nil, agent.ErrUnavailable
+		}
+		if !c["id"] {
+			continue
+		}
+		found = true
+		updated := col(c, "time_updated", "0")
+		archived := "0"
+		if c["time_archived"] {
+			archived = "CASE WHEN COALESCE(time_archived,0)>0 THEN 1 ELSE 0 END"
+		}
+		query := "SELECT id," + col(c, "title", "''") + "," + col(c, "directory", "''") + "," + col(c, "version", "''") + "," + updated + "," + archived + " FROM " + table
+		part, e := readRows(ctx, db, table, query, updated, "opencode_"+table+"_checkpoint", allowed)
+		if e != nil {
+			return nil, e
+		}
+		rows = append(rows, part...)
+	}
+	if !found {
 		return nil, agent.ErrUnsupported
 	}
-	updated := col(c, "time_updated", "0")
-	archived := "0"
-	if c["time_archived"] {
-		archived = "CASE WHEN COALESCE(time_archived,0)>0 THEN 1 ELSE 0 END"
-	}
-	query := "SELECT id," + col(c, "title", "''") + "," + col(c, "directory", "''") + "," + col(c, "version", "''") + "," + updated + "," + archived + " FROM session"
-	return readRows(ctx, db, "session", query, updated, "opencode_session_checkpoint", allowed)
+	return rows, nil
 }
 func boundedDirs(path string, n int) ([]os.DirEntry, error) {
 	real, e := filepath.EvalSymlinks(path)

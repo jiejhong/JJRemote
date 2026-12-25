@@ -158,4 +158,4 @@ Tailscale 优先；已有 N2N 的用户可显式选择 N2N。详见 [N2N 静态�
 
 ### 已有 Agent Session 目录（主动授权）
 
-在 Host / 原生 Session 中，可通过 `-existing-profile-config` 显式配置已有 Codex、OpenCode 或 Claude Code 的真实 profile 根目录。按 Agent / profile、项目分组与更新时间浏览，显示精确可见数量、筛选加载页、展开详情复制原生 ID。默认不扫描用户目录，不修改已有会话，也不读取会话正文。外部会话标为「仅目录/未接入」，尚不能直接读取其中的历史、旁观实时内容或接管调试；已有的专用纳管 Session 保留正常单写/多人旁观流程。配置格式、只读数据源及限制见 [已有 Session 目录验证说明](docs/verification/pr11-existing-session-discovery.md)。
+在 Host / 原生 Session 中，可通过 `-existing-profile-config` 显式配置已有 Codex、OpenCode 或 Claude Code 的真实 profile 根目录。按 Agent / profile、项目分组与更新时间浏览，显示精确可见数量、筛选加载页、展开详情复制原生 ID。默认不扫描用户目录，不修改已有会话；仅主动选择一个获授权的原生 ID 并点击旁观后，才读取该会话的用户/助手对话以及新增原生记录。Codex/Claude 以完整已写入记录刷新，OpenCode 以只读 SQLite 检查点刷新（可能滞后，不是实时 token 流）。外部 TUI 缺乏可证实的跨客户端独占控制时，调试保持禁用；已有专用纳管 Session 保留正常单写/多人旁观流程。配置格式、只读数据源及限制见 [已有 Session 目录验证说明](docs/verification/pr11-existing-session-discovery.md)。

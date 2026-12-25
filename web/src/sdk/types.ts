@@ -64,3 +64,5 @@ export interface NativeEntry{engine:string;profileRef:string;nativeThreadId:stri
 export interface NativePage{sessions:NativeEntry[];nextCursor?:string;total?:number}
 export interface NativeConnection{connectionId:string;clientConnectionId:string;hostId:string;scope:NativeScope;userId:string;mode:'debug'|'observer';leaseId?:string;fence:number;expiresInSeconds:number;binding:AgentBinding}
 export interface NativeConnectResult{connection:NativeConnection;snapshot:Snapshot;watermark:number}
+
+export interface ExternalObserverConnection{connectionId:string;hostId:string;scope:{engine:string;profileScopeId:string;nativeSessionId:string};userId:string;mode:"observer";expiresInSeconds:number}

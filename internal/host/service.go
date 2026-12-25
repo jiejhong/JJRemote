@@ -92,6 +92,7 @@ type Service struct {
 	id, name    string
 	principals  []Principal
 	connections map[string]*Connection
+	external    map[string]ExternalObserver
 	writers     map[Scope]string
 	ttl         time.Duration
 	now         func() time.Time
@@ -195,7 +196,7 @@ func NewWithDiscovery(s *session.Store, h *agenthub.Hub, id, name, owner, users 
 	if id == "" || name == "" {
 		return nil, ErrForbidden
 	}
-	return &Service{store: s, hub: h, discovery: existing, id: id, name: name, principals: ps, connections: map[string]*Connection{}, writers: map[Scope]string{}, ttl: 20 * time.Second, now: time.Now}, nil
+	return &Service{store: s, hub: h, discovery: existing, id: id, name: name, principals: ps, connections: map[string]*Connection{}, external: map[string]ExternalObserver{}, writers: map[Scope]string{}, ttl: 20 * time.Second, now: time.Now}, nil
 }
 func (s *Service) Authenticate(token string) (Principal, bool) {
 	if len(token) < 32 || len(token) > 256 {
