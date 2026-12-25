@@ -63,11 +63,17 @@ func (s *Service) History(ctx context.Context, engine, scope, id, cursor string)
 	}
 	switch engine {
 	case "codex":
-		if strings.HasPrefix(cursor, codexDBCursorPrefix) || (cursor == "" && hasCodexProjection(ctx, p, id)) {
+		if strings.HasPrefix(cursor, codexDBCursorPrefix) || strings.HasPrefix(cursor, codexDBOlderPrefix) || ((cursor == "" || cursor == "recent") && hasCodexProjection(ctx, p, id)) {
 			return codexProjectionHistory(ctx, p, id, cursor)
+		}
+		if cursor == "recent" {
+			cursor = ""
 		}
 		return codexHistory(ctx, p, id, cursor)
 	case "claude":
+		if cursor == "recent" {
+			cursor = ""
+		}
 		return claudeHistory(ctx, p, id, cursor)
 	case "opencode":
 		return openCodeHistory(ctx, p, id, cursor)
