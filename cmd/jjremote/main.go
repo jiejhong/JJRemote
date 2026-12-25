@@ -17,7 +17,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jiejhong/JJRemote/internal/agent"
 	"github.com/jiejhong/JJRemote/internal/agent/codex"
+	"github.com/jiejhong/JJRemote/internal/agent/opencode"
 	"github.com/jiejhong/JJRemote/internal/agenthub"
 	"github.com/jiejhong/JJRemote/internal/gateway"
 	"github.com/jiejhong/JJRemote/internal/plugin"
@@ -31,11 +33,14 @@ func main() {
 	}
 }
 func run() error {
-	var addr, data, web, codexBin string
+	var addr, data, web, codexBin, ocBin, ocProvider, ocModel string
 	flag.StringVar(&addr, "addr", "127.0.0.1:8314", "literal loopback listen address")
 	flag.StringVar(&data, "data", ".jjremote", "private data directory")
 	flag.StringVar(&web, "web", "web/dist", "built web assets directory")
 	flag.StringVar(&codexBin, "codex-bin", "", "absolute supported Codex CLI binary; optional dedicated native agent")
+	flag.StringVar(&ocBin, "opencode-bin", "", "absolute OpenCode 2.0.29 native binary")
+	flag.StringVar(&ocProvider, "opencode-provider", "", "explicit loopback OpenAI-compatible /v1 endpoint (no ambient credentials)")
+	flag.StringVar(&ocModel, "opencode-model", "", "explicit local provider model ID")
 	flag.Parse()
 	if err := gateway.ValidateAddr(addr); err != nil {
 		return err
@@ -84,15 +89,31 @@ func run() error {
 		return e
 	}
 	var hub *agenthub.Hub
+	var adapters []agent.Adapter
 	if codexBin != "" {
-		adapter, err := codex.New(codexBin, filepath.Join(a, "codex-profile"))
+		ca, err := codex.New(codexBin, filepath.Join(a, "codex-profile"))
 		if err != nil {
 			return err
 		}
-		hub, err = agenthub.New(store, adapter, filepath.Join(a, "agent-workspaces"))
+		adapters = append(adapters, ca)
+	}
+	if ocBin != "" {
+		oc, err := opencode.New(ocBin, filepath.Join(a, "opencode-profile"), ocProvider, ocModel)
 		if err != nil {
-			adapter.Close()
+			for _, x := range adapters {
+				x.Close()
+			}
 			return err
+		}
+		adapters = append(adapters, oc)
+	}
+	if len(adapters) > 0 {
+		hub, e = agenthub.New(store, adapters[0], filepath.Join(a, "agent-workspaces"), adapters[1:]...)
+		if e != nil {
+			for _, x := range adapters {
+				x.Close()
+			}
+			return e
 		}
 		defer hub.Close()
 	}
@@ -116,7 +137,7 @@ func run() error {
 		defer c()
 		_ = server.Shutdown(sh)
 	}()
-	fmt.Printf("JJRemote PR2 模拟工作台 http://%s\nOwner token file: %s\n", ln.Addr(), tokenPath)
+	fmt.Printf("JJRemote PR3 模拟工作台 http://%s\nOwner token file: %s\n", ln.Addr(), tokenPath)
 	e = server.Serve(ln)
 	if errors.Is(e, http.ErrServerClosed) {
 		<-shutdownDone

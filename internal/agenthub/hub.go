@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +19,7 @@ import (
 
 type Hub struct {
 	store      *session.Store
-	adapter    agent.Adapter
+	adapters   map[string]agent.Adapter
 	workspaces string
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -27,7 +28,7 @@ type Hub struct {
 	closed     bool
 }
 
-func New(s *session.Store, a agent.Adapter, workspaces string) (*Hub, error) {
+func New(s *session.Store, a agent.Adapter, workspaces string, others ...agent.Adapter) (*Hub, error) {
 	if !filepath.IsAbs(workspaces) {
 		return nil, agent.ErrIdentity
 	}
@@ -35,7 +36,15 @@ func New(s *session.Store, a agent.Adapter, workspaces string) (*Hub, error) {
 		return nil, e
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Hub{store: s, adapter: a, workspaces: workspaces, ctx: ctx, cancel: cancel}, nil
+	adapters := map[string]agent.Adapter{}
+	for _, adapter := range append([]agent.Adapter{a}, others...) {
+		if adapter == nil || adapters[adapter.Engine()] != nil || profileRef(adapter.Engine()) == "" {
+			cancel()
+			return nil, agent.ErrUnsupported
+		}
+		adapters[adapter.Engine()] = adapter
+	}
+	return &Hub{store: s, adapters: adapters, workspaces: workspaces, ctx: ctx, cancel: cancel}, nil
 }
 func privateDir(p string) error {
 	if e := os.MkdirAll(p, 0700); e != nil {
@@ -62,15 +71,49 @@ func (h *Hub) Close() {
 	h.mu.Lock()
 	h.closed = true
 	h.cancel()
-	h.adapter.Close()
+	for _, a := range h.adapters {
+		a.Close()
+	}
 	h.mu.Unlock()
 	h.wg.Wait()
 }
-func (h *Hub) Bind(ctx context.Context, sid, mode, id, label string) (agent.Binding, error) {
+func profileRef(engine string) string {
+	switch engine {
+	case "codex":
+		return "jjremote-codex"
+	case "opencode":
+		return "jjremote-opencode"
+	}
+	return ""
+}
+func (h *Hub) Engines() []string {
+	list := make([]string, 0, len(h.adapters))
+	for k := range h.adapters {
+		list = append(list, k)
+	}
+	sort.Strings(list)
+	return list
+}
+func (h *Hub) adapterFor(b agent.NativeBinding) (agent.Adapter, error) {
+	a := h.adapters[b.Engine]
+	if a == nil || b.ProfileRef != profileRef(b.Engine) {
+		return nil, agent.ErrUnavailable
+	}
+	return a, nil
+}
+func (h *Hub) Bind(ctx context.Context, sid, mode, id, label string, engines ...string) (agent.Binding, error) {
 	// Serialize creation/attachment so the same native UUID cannot be bound twice.
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
+		return agent.Binding{}, agent.ErrUnavailable
+	}
+	engine := "codex"
+	if len(engines) > 0 && engines[0] != "" {
+		engine = engines[0]
+	}
+	a := h.adapters[engine]
+	if a == nil {
 		return agent.Binding{}, agent.ErrUnavailable
 	}
 	snap, e := h.store.Snapshot(ctx, sid)
@@ -93,24 +136,34 @@ func (h *Hub) Bind(ctx context.Context, sid, mode, id, label string) (agent.Bind
 		if id != "" {
 			return agent.Binding{}, session.ErrInvalid
 		}
-		native, e = h.adapter.Create(ctx, cwd)
+		native, e = a.Create(ctx, cwd)
 	case "attach":
 		if id == "" {
 			return agent.Binding{}, session.ErrInvalid
 		}
-		used, x := h.store.NativeUsed(ctx, h.adapter.Engine(), "jjremote-codex", id)
+		used, x := h.store.NativeUsed(ctx, a.Engine(), profileRef(engine), id)
 		if x != nil {
 			return agent.Binding{}, x
 		}
 		if used {
 			return agent.Binding{}, session.ErrConflict
 		}
-		native, e = h.adapter.Attach(ctx, id, cwd)
+		native, e = a.Attach(ctx, id, cwd)
 	default:
 		return agent.Binding{}, session.ErrInvalid
 	}
 	if e != nil {
 		return agent.Binding{}, e
+	}
+	if native.Engine != engine || native.ProfileRef != profileRef(engine) {
+		return agent.Binding{}, agent.ErrIdentity
+	}
+	if strings.TrimSpace(label) == "" {
+		if engine == "opencode" {
+			label = "OpenCode native"
+		} else {
+			label = "Codex native"
+		}
 	}
 	return h.store.RegisterAgent(ctx, sid, label, native)
 }
@@ -119,7 +172,11 @@ func (h *Hub) History(ctx context.Context, sid, bid, cursor string) (agent.Histo
 	if e != nil {
 		return agent.HistoryPage{}, e
 	}
-	return h.adapter.History(ctx, b.NativeBinding, cursor, "")
+	a, e := h.adapterFor(b.NativeBinding)
+	if e != nil {
+		return agent.HistoryPage{}, e
+	}
+	return a.History(ctx, b.NativeBinding, cursor, "")
 }
 func (h *Hub) Send(ctx context.Context, sid, bid, rid, text string) (agent.Request, bool, error) {
 	h.mu.Lock()
@@ -131,12 +188,16 @@ func (h *Hub) Send(ctx context.Context, sid, bid, rid, text string) (agent.Reque
 	if e != nil {
 		return agent.Request{}, false, e
 	}
+	a, e := h.adapterFor(b.NativeBinding)
+	if e != nil {
+		return agent.Request{}, false, e
+	}
 	req, fresh, e := h.store.BeginAgentRequest(ctx, sid, bid, rid, text)
 	if e != nil || !fresh {
 		return req, fresh, e
 	}
 	h.wg.Add(1)
-	go func() { defer h.wg.Done(); h.run(b, req) }()
+	go func() { defer h.wg.Done(); h.run(a, b, req) }()
 	return req, true, nil
 }
 func (h *Hub) change(b agent.Binding, rid, turn, status, kind, delta, reply, detail string) error {
@@ -147,10 +208,10 @@ func (h *Hub) change(b agent.Binding, rid, turn, status, kind, delta, reply, det
 func (h *Hub) uncertain(b agent.Binding, rid, turn string) {
 	_ = h.change(b, rid, turn, "uncertain", "agent.request.uncertain", "", "", "native outcome unconfirmed; resume history before new input; never replayed")
 }
-func (h *Hub) run(b agent.Binding, req agent.Request) {
+func (h *Hub) run(a agent.Adapter, b agent.Binding, req agent.Request) {
 	ctx, cancel := context.WithTimeout(h.ctx, 4*time.Minute)
 	defer cancel()
-	turn, events, detach, e := h.adapter.Start(ctx, b.NativeBinding, req.ID, req.Input)
+	turn, events, detach, e := a.Start(ctx, b.NativeBinding, req.ID, req.Input)
 	if e != nil {
 		if errors.Is(e, agent.ErrUncertain) {
 			h.uncertain(b, req.ID, turn)
@@ -186,7 +247,7 @@ func (h *Hub) run(b agent.Binding, req agent.Request) {
 				return
 			}
 		case "approval.denied":
-			if h.change(b, req.ID, turn, "", "agent.approval.denied", "", "", "PR2 refuses native permission requests") != nil {
+			if h.change(b, req.ID, turn, "", "agent.approval.denied", "", "", "Native adapter refuses permission requests") != nil {
 				h.uncertain(b, req.ID, turn)
 				return
 			}
@@ -212,12 +273,16 @@ func (h *Hub) run(b agent.Binding, req agent.Request) {
 }
 func terminal(v string) bool { return v == "completed" || v == "failed" || v == "interrupted" }
 func (h *Hub) findTurn(ctx context.Context, b agent.Binding, req agent.Request, turn string) (bool, string, error) {
+	a, e := h.adapterFor(b.NativeBinding)
+	if e != nil {
+		return false, "", e
+	}
 	cursor := ""
 	match := false
 	users := 0
 	reply := ""
 	for i := 0; i < 4; i++ {
-		p, e := h.adapter.History(ctx, b.NativeBinding, cursor, turn)
+		p, e := a.History(ctx, b.NativeBinding, cursor, turn)
 		if e != nil {
 			return false, "", e
 		}
@@ -254,9 +319,13 @@ func (h *Hub) Resume(ctx context.Context, sid, bid string) error {
 	if e != nil {
 		return e
 	}
+	a, e := h.adapterFor(b.NativeBinding)
+	if e != nil {
+		return e
+	}
 	req, e := h.store.ActiveRequest(ctx, sid, bid)
 	if errors.Is(e, session.ErrNotFound) {
-		return h.adapter.Ready(ctx, b.NativeBinding)
+		return a.Ready(ctx, b.NativeBinding)
 	}
 	if e != nil {
 		return e
@@ -264,10 +333,10 @@ func (h *Hub) Resume(ctx context.Context, sid, bid string) error {
 	if req.Status != "uncertain" {
 		return agent.ErrBusy
 	}
-	if e = h.adapter.Ready(ctx, b.NativeBinding); e != nil {
+	if e = a.Ready(ctx, b.NativeBinding); e != nil {
 		return e
 	}
-	turns, e := h.adapter.Turns(ctx, b.NativeBinding)
+	turns, e := a.Turns(ctx, b.NativeBinding)
 	if e != nil {
 		return e
 	}
@@ -306,6 +375,10 @@ func (h *Hub) Interrupt(ctx context.Context, sid, bid, rid string) error {
 	if e != nil {
 		return e
 	}
+	a, e := h.adapterFor(b.NativeBinding)
+	if e != nil {
+		return e
+	}
 	v, e := h.store.AgentRequest(ctx, sid, bid, rid)
 	if e != nil {
 		return e
@@ -325,7 +398,7 @@ func (h *Hub) Interrupt(ctx context.Context, sid, bid, rid string) error {
 	if e = h.change(b, rid, v.NativeTurnID, "interrupting", "agent.interrupt.requested", "", "", ""); e != nil {
 		return e
 	}
-	if e = h.adapter.Interrupt(ctx, b.NativeBinding, v.NativeTurnID); e != nil {
+	if e = a.Interrupt(ctx, b.NativeBinding, v.NativeTurnID); e != nil {
 		h.uncertain(b, rid, v.NativeTurnID)
 		return e
 	}
