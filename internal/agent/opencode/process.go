@@ -185,7 +185,10 @@ func (a *Adapter) get(ctx context.Context) (*server, error) {
 	cmd := exec.Command(a.bin, "serve", "--hostname", "127.0.0.1", "--port", fmt.Sprint(port))
 	cmd.Dir = a.profile
 	cmd.Env = a.env(password, a.config())
-	prepareChild(cmd)
+	if e = prepareChild(cmd); e != nil {
+		return nil, e
+	}
+	defer abortChild(cmd)
 	if e = cmd.Start(); e != nil {
 		return nil, agent.ErrUnavailable
 	}

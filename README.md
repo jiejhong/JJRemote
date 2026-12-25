@@ -20,22 +20,22 @@ JJRemote 的产品目标是研发主机上的统一工作台，未来可在手�
 
 ## 项目进度
 
-- [x] V0.1 总体设计及阶段划分
-- [x] PR1：插件注册、Session 管理、布局恢复与 Web 基础框架（本地模拟工作台，Draft）
-- [x] PR2：Codex 原生 App Server（本地专用会话，Draft）
-- [ ] PR3–4：Claude Code / OpenCode 原生适配
-- [ ] PR5–7：调试终端、产物、双路视频
-- [ ] MVP 联调和 Electron / Windows V1
+- [x] PR1：插件注册、Session 管理、布局恢复与 Web 基础工作台
+- [x] PR2–4：Codex、OpenCode、Claude Code 原生适配（专用受控会话）
+- [x] PR5：事务事件账本、快照/增量一致性、WSS/REST 重连，不盲重发
+- [x] PR6：UART/COM、Telnet、USB ADB 受限操作和本机受控终端插件
+- [x] PR7：主机/Agent/原生 Session 浏览器、独占调试席位、多旁观者、审计和显式 Tailnet HTTPS
+- [ ] 真实跨主机网络与物理设备联合验收；文件产物、双路视频、Electron / 手机端待开发
 
-PR1 已实现本地模拟工作台，可实际新增面板、拖动布局、关闭/重开、断线恢复和持久化。真实 Agent、设备及远程连接尚未接入，不以模拟验收代替实机。
+PR1–7 已合并。已验证 Windows/Linux 的真实原生 CLI（专用本地模型夹具）与浏览器、会话身份/历史/断线及租约隔离。实际物理设备、真实托管模型和跨机 Tailnet 不能由夹具结果代替。
 
 ## 参考
 
 [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) · [OpenCode API](https://opencode.ai/docs/build/api/) · [Alma](https://github.com/yetone/alma) · [Magpie](https://github.com/yetone/magpie) · [Tailscale](https://tailscale.com/) · [MediaMTX](https://mediamtx.org/)
 
-## PR1 本地启动
+## 本地启动（Windows / macOS / Linux）
 
-要求 Go 1.23+、Node.js 22、现代浏览器。首次运行先构建前端；Go Gateway 直接服务同源静态 Web 资源及认证 API。
+要求 Go 1.23+、Node.js 22（推荐）或已验证的兼容版本、现代浏览器。首次运行先构建前端；Go Gateway 直接服务同源静态 Web 资源及认证 API。
 
 **Windows PowerShell（推荐）**
 
@@ -48,6 +48,21 @@ PR1 已实现本地模拟工作台，可实际新增面板、拖动布局、关�
     go build -trimpath -o bin/jjremote.exe ./cmd/jjremote
     .\bin\jjremote.exe -data "$env:LOCALAPPDATA\JJRemote"
 
+**macOS（Apple Silicon / Intel）**
+
+在终端检查已安装的工具：`go version`、`node --version`、`npm --version`。缺少工具时可通过 [Homebrew](https://brew.sh/) 安装 Go 与 Node.js；不需要在全局安装 npm 插件。Mac Mini 实测 Apple Silicon、Go 1.27.4、Node.js 26.10.0。
+
+    cd JJRemote
+    ( cd web && npm ci && npm run build )
+    mkdir -p bin
+    go build -trimpath -o bin/jjremote ./cmd/jjremote
+    umask 077
+    ./bin/jjremote -data "$HOME/Library/Application Support/JJRemote"
+
+打开 `http://127.0.0.1:8314`。Owner token 在 `~/Library/Application Support/JJRemote/owner-token`（自行本机读取，文件 0600）；数据目录为 0700。默认无需连接 Agent 或真实设备，创建一个本地 Session 和模拟面板即可使用。若端口已被占用，可显式指定空闲本机端口，例如 `-addr 127.0.0.1:8315`；不改变系统防火墙或网络。终端按 Ctrl+C 退出；重启使用同一数据目录恢复。
+
+macOS 个人已安装的 CLI 版本不一定与原生协议适配器兼容；请按下文专用 profile 和固定版本进行验证，不能把现有个人会话自动纳入工作台。macOS USB 串口使用 IOKit 实际枚举的 /dev/cu.* callout 字符设备路径（Linux 使用 /dev/tty*）；仅显式授权且精确 USB 身份匹配的端口可以打开。真实物理口和 DTR/RTS 尚需独立硬件验收。UART fixture 并非实机，USB ADB 需选定 exact serial。
+
 **Linux / WSL**
 
     cd JJRemote
@@ -56,28 +71,29 @@ PR1 已实现本地模拟工作台，可实际新增面板、拖动布局、关�
     go build -trimpath -o bin/jjremote ./cmd/jjremote
     ./bin/jjremote -data "$HOME/.local/share/JJRemote"
 
-打开 http://127.0.0.1:8314 。启动日志仅显示私有 token 文件路径，不输出 token 值。自行在本机打开该文件，将随机 owner-token 粘贴到登录页；不要发送到聊天或公开存储。随后创建 Session，新增两个模拟回显面板，拖动排序，测试关闭/重新打开。刷新后重新登录，布局/实例/回显应恢复。Ctrl+C 停止服务。默认仅支持 loopback，拒绝公网/Tailnet 监听；远程 TS-only 安全接入属于后续 PR。
+各平台默认打开 http://127.0.0.1:8314 。启动日志仅显示私有 token 文件路径，不输出 token 值。自行在本机打开该文件，将随机 owner-token 粘贴到登录页；不要发送到聊天或公开存储。随后创建 Session，新增两个模拟回显面板，拖动排序，测试关闭/重新打开。刷新后重新登录，布局/实例/回显应恢复；Ctrl+C 停止服务。
 
 - 历史数据在 data 目录的 SQLite 文件；选择当前用户私有目录，不要放共享磁盘。默认数据目录 ".jjremote"；二次启动复用同一个 data 参数。
-- 当前只支持一个 Owner，刷新令牌不保存在浏览器存储。未实现多用户 RBAC、不开放原始终端/ADB/Telnet/Agent/文件/媒体路径。
+- 默认仅 loopback。PR7 可在独立授权的 Tailscale 地址上显式启用 TLS 和精确 Host 校验；不允许公网/通配监听，不创建 Relay/TURN，真实跨机验收待完成。
+- Owner 可以给指定原生 Session 配置独立 debug 或 observer 身份，单调试者、多旁观者；不会直接开放任意终端、ADB 或未经授权的个人 Agent 会话。不用连接设备就可体验工作台。
 - [PR1 API、SDK、持久化和安全边界](docs/pr1-contract.md) · [验收范围](docs/verification/pr1-workbench.md)
 
 ### 测试
 
     go test ./...
     go vet ./...
-    # Linux: go test -race ./...
+    # Linux/macOS: go test -race ./...
     cd web
     npm test
     npm run build
     npx playwright install chromium
     npm run test:e2e
 
-浏览器 E2E 需要先构建上述 bin/jjremote（Windows .exe）；会自行启动/停止实际 Gateway，使用临时数据库和专属端口。Windows 已有 Edge 时也可使用环境变量 PLAYWRIGHT_CHANNEL=msedge。测试只使用模拟文本，不使用真实模型、设备或凭据。
+浏览器 E2E 需要先构建上述 bin/jjremote（Windows .exe）；会自行启动/停止实际 Gateway，使用临时数据库和专属端口。Windows 已有 Edge 时也可使用环境变量 PLAYWRIGHT_CHANNEL=msedge。浏览器测试使用隔离本地模型夹具（配置对应固定原生 CLI 才运行 native 用例），设备为明确的 UART mock、Telnet/ADB loopback 或受控终端；不使用真实托管模型账号、个人凭据、物理板卡。
 
-## PR2 Codex 原生工作台（Draft）
+## PR2 Codex 原生工作台
 
-PR2 已增加真实 Codex App Server 对话面板，仅显式启用专用 CLI / Profile 时显示。支持创建及绑定同工作区原生 thread UUID、历史、增量文字、同 ID 恢复和中断；不使用个人历史、不自动批准权限请求。运行、安全范围、API 和验收详见 [PR2 原生 Codex 契约](docs/pr2-codex.md)。PR1 模拟插件仍可独立运行；真实托管模型、其他 Agent、设备、TS 远程、视频尚未验收。
+PR2 已增加真实 Codex App Server 对话面板，仅显式启用专用 CLI / Profile 时显示。支持创建及绑定同工作区原生 thread UUID、历史、增量文字、同 ID 恢复和中断；不使用个人历史、不自动批准权限请求。运行、安全范围、API 和验收详见 [PR2 原生 Codex 契约](docs/pr2-codex.md)。PR1 模拟插件仍可独立运行；其他 Agent/设备适配见下文；真实托管模型、物理设备、跨机连接和视频尚未验收。
 ## PR3: OpenCode native chat
 
 OpenCode 2.0.29 is an opt-in second engine in the same Agent chat panel.
@@ -85,20 +101,22 @@ Pass an absolute `-opencode-bin`, explicit loopback `-opencode-provider http://1
 Use a separate private JJRemote data directory. No ambient user profile or model credentials are loaded.
 See [native OpenCode setup and boundaries](docs/pr3-opencode.md) and [real-process verification](docs/verification/pr3-native-opencode.md).
 
-## PR4: Claude Code native chat (Draft)
+## PR4: Claude Code native chat
 
 Claude Code 2.1.353 uses a dedicated native stream-json conversation in the same Agent chat panel.
 Opt in with an absolute `-claude-bin`, explicit loopback `-claude-provider http://127.0.0.1:PORT` (no /v1 suffix) and `-claude-model claude-sonnet-4-6`.
 No personal Claude settings or credentials are loaded; use a separate private data directory and an Anthropic-compatible local endpoint.
 See [PR4 Claude Code setup](docs/pr4-claude.md) and [verification](docs/verification/pr4-native-claude.md).
 
-## PR5: projection/reconnect reliability (Draft)
+## PR5: projection/reconnect reliability
 
 The same Gateway now offers authenticated local WS/WSS event replay with REST fallback and a stable snapshot watermark. See [protocol](docs/pr5-reliability.md), [verification](docs/verification/pr5-reliability.md), and [postmortems](docs/postmortem/README.md). Default listener remains loopback-only. Explicit -tls-cert/-tls-key enable local HTTPS/WSS without enabling any relay or remote listener.
 
-## PR6: device debugging panels (Draft)
+## PR6: device debugging panels
 
 Opt in with an absolute private -device-config allowlist. UART/COM, Telnet, USB ADB limited read-only actions and controlled local terminal use isolated lifecycle and single-writer leases, observers, audit/reconnect. Default does not touch hardware. See [setup and safety](docs/pr6-device-plugins.md) and [verification](docs/verification/pr6-device-plugins.md).
 
+
+## PR7 Host / 原生 Session 浏览器
 
 See [Host / Native Session browser and scoped leases](docs/verification/pr7-host-session-browser.md) for direct HTTPS/Tailnet configuration, separate user roles, and the verification boundary.

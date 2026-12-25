@@ -150,7 +150,7 @@ func Validate(ts []Target) error {
 				}
 				t.Port = strings.ToUpper(t.Port)
 			} else {
-				if !strings.HasPrefix(t.Port, "/dev/tty") && !strings.HasPrefix(t.Port, "/dev/pts/") {
+				if !serialPathAllowed(t.Port, runtime.GOOS) {
 					return errors.New("invalid serial path")
 				}
 				actual, e := filepath.EvalSymlinks(t.Port)
@@ -202,4 +202,14 @@ func Validate(ts []Target) error {
 		resources[key] = true
 	}
 	return nil
+}
+
+// Darwin's IOKit serial enumerator reports IOCalloutDevice (/dev/cu.*),
+// not the paired dial-in /dev/tty.* alias. Keep the configured exact callout
+// path aligned with the identity check; never fall back to another port.
+func serialPathAllowed(port, platform string) bool {
+	if platform == "darwin" {
+		return strings.HasPrefix(port, "/dev/cu.") && filepath.Base(port) == strings.TrimPrefix(port, "/dev/")
+	}
+	return strings.HasPrefix(port, "/dev/tty") || strings.HasPrefix(port, "/dev/pts/")
 }

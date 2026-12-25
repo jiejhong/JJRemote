@@ -420,7 +420,11 @@ func (a *Adapter) Start(ctx context.Context, b agent.NativeBinding, rid, input s
 		cancel()
 		return turn, nil, nil, agent.ErrUncertain
 	}
-	prepareChild(cmd)
+	if e = prepareChild(cmd); e != nil {
+		cancel()
+		return turn, nil, nil, agent.ErrUncertain
+	}
+	defer abortChild(cmd)
 	if e = cmd.Start(); e != nil {
 		cancel()
 		return turn, nil, nil, agent.ErrUncertain

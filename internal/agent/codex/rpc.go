@@ -45,7 +45,11 @@ func startRPC(cmd *exec.Cmd) (*rpc, error) {
 		return nil, e
 	}
 	cmd.Stderr = io.Discard // vendor logs may contain private config; never forward raw stderr.
-	prepareChild(cmd)
+	if e = prepareChild(cmd); e != nil {
+		_ = in.Close()
+		return nil, e
+	}
+	defer abortChild(cmd)
 	if e = cmd.Start(); e != nil {
 		in.Close()
 		return nil, e

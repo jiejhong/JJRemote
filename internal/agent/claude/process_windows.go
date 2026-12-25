@@ -12,7 +12,7 @@ import (
 // The job is private, non-inheritable, and contains only the exact child
 // process started by this Adapter. A Gateway crash closes the job handle
 // and kills the child tree without touching any independently running OpenCode.
-func prepareChild(_ *exec.Cmd) {}
+func prepareChild(_ *exec.Cmd) error { return nil }
 func ownChild(cmd *exec.Cmd) (func(), error) {
 	job, e := windows.CreateJobObject(nil, nil)
 	if e != nil {
@@ -36,3 +36,5 @@ func ownChild(cmd *exec.Cmd) (func(), error) {
 	}
 	return func() { _ = windows.CloseHandle(job) }, nil
 }
+
+func abortChild(_ *exec.Cmd) {}
