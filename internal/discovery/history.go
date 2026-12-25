@@ -20,6 +20,14 @@ func (s *Service) Exact(ctx context.Context, engine, scope, id string) (agent.Na
 	}
 	page, e := s.Catalog(ctx, engine, scope, "", []string{id}, false)
 	if e == nil && len(page.Sessions) == 1 && page.Sessions[0].ThreadID == id {
+		if engine == "codex" {
+			if !page.Sessions[0].ObserverAvailable {
+				return agent.NativeBinding{}, agent.ErrUnavailable
+			}
+			if _, err := codexRollout(ctx, p, id); err != nil {
+				return agent.NativeBinding{}, err
+			}
+		}
 		return page.Sessions[0].NativeBinding, nil
 	}
 	if engine == "codex" {
