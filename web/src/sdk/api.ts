@@ -6,7 +6,7 @@ export class APIError extends Error {
 
 export class WorkbenchAPI {
   constructor(private readonly token: string) {}
- private connections=new Map<string,NativeConnection>();private clientID=crypto.randomUUID();private host?:HostInfo;
+ private connections=new Map<string,NativeConnection>();private connectionListeners=new Map<string,Set<(value:NativeConnection|undefined)=>void>>();private clientID=crypto.randomUUID();private host?:HostInfo;
   private async request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal,extra:Record<string,string>={}): Promise<T> {
     const response=await fetch('/api/v1'+path, {
       method, headers:{Authorization:'Bearer '+this.token,...(body!==undefined?{'Content-Type':'application/json'}:{}),...extra},
@@ -27,11 +27,23 @@ export class WorkbenchAPI {
     const result=await this.request<NativeConnectResult>('/session-connections','POST',{hostId:h.hostId,engine:entry.engine,profileScopeId:entry.profileRef,nativeSessionId:entry.nativeThreadId,labSessionId:entry.labSessionId,mode,clientConnectionId:this.clientID});
     if(result.connection.hostId!==h.hostId||result.connection.scope.nativeSessionId!==entry.nativeThreadId)throw new APIError(409,'host_identity_changed');return result;
   }
-  async connectBinding(binding:AgentBinding,mode:'debug'|'observer'){const old=this.connections.get(binding.id);if(old)await this.releaseNative(old).catch(()=>{});const result=await this.connectNative({...binding,labSessionId:binding.sessionId},mode);this.connections.set(binding.id,result.connection);return result}
+  async connectBinding(binding:AgentBinding,mode:'debug'|'observer'){const old=this.connections.get(binding.id);if(old)await this.releaseNative(old).catch(()=>{});const result=await this.connectNative({...binding,labSessionId:binding.sessionId},mode);this.publishBindingConnection(binding.id,result.connection);return result}
   getBindingConnection(id:string){return this.connections.get(id)}
+  private publishBindingConnection(id:string,value:NativeConnection|undefined){
+    if(value)this.connections.set(id,value);else this.connections.delete(id);
+    this.connectionListeners.get(id)?.forEach(listener=>listener(value));
+  }
+  // Binding projection can arrive via WSS before the connect POST response.
+  // Subscribe to lease state itself, not only to changes in the binding UUID.
+  subscribeBindingConnection(id:string,listener:(value:NativeConnection|undefined)=>void){
+    let listeners=this.connectionListeners.get(id);
+    if(!listeners){listeners=new Set();this.connectionListeners.set(id,listeners)}
+    listeners.add(listener);listener(this.getBindingConnection(id));
+    return()=>{listeners!.delete(listener);if(!listeners!.size&&this.connectionListeners.get(id)===listeners)this.connectionListeners.delete(id)};
+  }
   private leaseHeaders(bid:string){const c=this.connections.get(bid);if(c?.mode!=='debug')throw new APIError(409,'native_debug_lease');return {'X-JJRemote-Connection':c.connectionId,'X-JJRemote-Lease':c.leaseId||'','X-JJRemote-Fence':String(c.fence)}}
-  async heartbeatNative(c:NativeConnection){try{await this.request<void>('/session-connections/'+c.connectionId+'/heartbeat','POST',{leaseId:c.leaseId||'',fence:c.fence})}catch(e){if(this.connections.get(c.binding.id)?.connectionId===c.connectionId)this.connections.delete(c.binding.id);throw e}}
-  async releaseNative(c:NativeConnection){if(this.connections.get(c.binding.id)?.connectionId===c.connectionId)this.connections.delete(c.binding.id);await this.request<void>('/session-connections/'+c.connectionId+'/release','POST',{})}
+  async heartbeatNative(c:NativeConnection){try{await this.request<void>('/session-connections/'+c.connectionId+'/heartbeat','POST',{leaseId:c.leaseId||'',fence:c.fence})}catch(e){if(this.connections.get(c.binding.id)?.connectionId===c.connectionId)this.publishBindingConnection(c.binding.id,undefined);throw e}}
+  async releaseNative(c:NativeConnection){if(this.connections.get(c.binding.id)?.connectionId===c.connectionId)this.publishBindingConnection(c.binding.id,undefined);await this.request<void>('/session-connections/'+c.connectionId+'/release','POST',{})}
   nativeSnapshot(c:NativeConnection,signal?:AbortSignal){return this.request<Snapshot>('/session-connections/'+c.connectionId+'/snapshot','GET',undefined,signal)}
   nativeEvents(c:NativeConnection,after:number,signal?:AbortSignal){return this.request<EventPage>('/session-connections/'+c.connectionId+'/events?after_seq='+after,'GET',undefined,signal)}
   async nativeStream(c:NativeConnection,after:number,signal:AbortSignal){const path='/session-connections/'+c.connectionId;const ticket=await this.request<{ticket:string;protocol:string}>(path+'/stream-ticket','POST',{afterSeq:after},signal);if(signal.aborted)throw new DOMException('aborted','AbortError');const url=new URL('/api/v1'+path+'/stream',location.href);url.protocol=location.protocol==='https:'?'wss:':'ws:';return new WebSocket(url,[ticket.protocol,'ticket.'+ticket.ticket])}

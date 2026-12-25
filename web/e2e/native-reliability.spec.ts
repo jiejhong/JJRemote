@@ -162,8 +162,22 @@ stream_max_retries = 0
   });
   await page.goto(base);await page.getByLabel('Owner token').fill(token);await page.getByRole('button',{name:'连接工作台'}).click();
   await page.locator('.create input').fill('Reliability B');await page.locator('.create button').click();
-  await expect(page.getByRole('heading',{name:'Reliability B'})).toBeVisible();await page.locator('.add select').first().selectOption('agent.chat');await page.locator('.add button[type=submit]').click();
-  await expect(page.getByTestId('native-thread')).toBeVisible({timeout:20000});
+  await expect(page.getByRole('heading',{name:'Reliability B'})).toBeVisible();
+  // Force the native binding projection to render while its real debug lease
+  // response is held. The panel must observe the later SDK connection publish.
+  let releaseConnect!:()=>void;const heldConnect=new Promise<void>(r=>releaseConnect=r);let intercepted=false;
+  await page.route('**/session-connections',async route=>{
+   if(!intercepted&&route.request().method()==='POST'){intercepted=true;const response=await route.fetch();await heldConnect;await route.fulfill({response})}
+   else await route.continue()
+  });
+  try{
+   await page.locator('.add select').first().selectOption('agent.chat');await page.locator('.add button[type=submit]').click();
+   await expect(page.getByTestId('native-thread')).toBeVisible({timeout:20000});
+   await expect.poll(()=>intercepted).toBeTruthy();
+   await expect(page.getByTestId('native-mode')).not.toHaveText('debug');
+  }finally{releaseConnect()}
+  await expect(page.getByTestId('native-mode')).toHaveText('debug',{timeout:20000});
+  await page.unroute('**/session-connections');
   await page.getByLabel('原生输入').fill('JJ-BROWSER-GAP');await page.getByRole('button',{name:'发送原生消息'}).click();
   await expect(page.getByTestId('native-output').last()).toHaveText('JJ-BROWSER-GAP-PONG',{timeout:25000});
   await expect(page.getByTestId('native-turn')).toHaveCount(1);await expect.poll(()=>rest).toBeGreaterThan(0);await expect.poll(()=>attempts).toBeGreaterThanOrEqual(2);
