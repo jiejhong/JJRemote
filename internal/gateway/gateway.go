@@ -37,6 +37,7 @@ type Gateway struct {
 	overlayCheck func() error
 	devTSHTTP    bool
 	socket       socketState
+	browser      browserSessions
 	handler      http.Handler
 }
 
@@ -76,9 +77,12 @@ func NewWithOverlayMode(s *session.Store, r *plugin.Registry, token, web string,
 	g := &Gateway{store: s, registry: r, token: token, web: web, agents: hub, devices: devices, hosts: hosts, remoteHost: remoteHost, peerCIDR: peerCIDR, overlayCheck: overlayCheck, devTSHTTP: devTSHTTP}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", g.health)
-	m.HandleFunc("GET /api/v1/host", g.anyAuth(g.hostInfo))
-	m.HandleFunc("GET /api/v1/agents", g.anyAuth(g.hostAgents))
-	m.HandleFunc("GET /api/v1/agents/{engine}/sessions", g.anyAuth(g.nativeCatalog))
+	m.HandleFunc("POST /api/v1/auth/session", g.browserLogin)
+	m.HandleFunc("GET /api/v1/auth/session", g.browserStatus)
+	m.HandleFunc("DELETE /api/v1/auth/session", g.browserLogout)
+	m.HandleFunc("GET /api/v1/host", g.browserDirectory(g.hostInfo, false))
+	m.HandleFunc("GET /api/v1/agents", g.browserDirectory(g.hostAgents, false))
+	m.HandleFunc("GET /api/v1/agents/{engine}/sessions", g.browserDirectory(g.nativeCatalog, false))
 	m.HandleFunc("POST /api/v1/external-session-connections", g.anyAuth(g.connectExternal))
 	m.HandleFunc("GET /api/v1/external-session-connections/{cid}/history", g.anyAuth(g.externalHistory))
 	m.HandleFunc("POST /api/v1/external-session-connections/{cid}/release", g.anyAuth(g.releaseExternal))
@@ -103,8 +107,8 @@ func NewWithOverlayMode(s *session.Store, r *plugin.Registry, token, web string,
 	m.HandleFunc("GET /api/v1/sessions/{sid}/panels/{pid}/device/logs", g.authorize(g.deviceLogs))
 	m.HandleFunc("GET /api/v1/sessions/{sid}/panels/{pid}/device/requests/{rid}", g.authorize(g.deviceReceipt))
 
-	m.HandleFunc("GET /api/v1/plugins", g.authorize(g.plugins))
-	m.HandleFunc("GET /api/v1/sessions", g.authorize(g.sessions))
+	m.HandleFunc("GET /api/v1/plugins", g.browserDirectory(g.plugins, true))
+	m.HandleFunc("GET /api/v1/sessions", g.browserDirectory(g.sessions, true))
 	m.HandleFunc("POST /api/v1/sessions", g.authorize(g.createSession))
 	m.HandleFunc("GET /api/v1/sessions/{sid}/snapshot", g.authorize(g.snapshot))
 	m.HandleFunc("GET /api/v1/sessions/{sid}/events", g.authorize(g.events))
@@ -115,7 +119,7 @@ func NewWithOverlayMode(s *session.Store, r *plugin.Registry, token, web string,
 	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/reopen", g.authorize(g.reopenPanel))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/invoke", g.authorize(g.invoke))
 	m.HandleFunc("PUT /api/v1/sessions/{sid}/layout", g.authorize(g.layout))
-	m.HandleFunc("GET /api/v1/agent-engines", g.authorize(g.agentEngines))
+	m.HandleFunc("GET /api/v1/agent-engines", g.browserDirectory(g.agentEngines, true))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/agents", g.authorize(g.agentBind))
 	m.HandleFunc("GET /api/v1/sessions/{sid}/agents/{bid}/history", g.authorize(g.agentHistory))
 	m.HandleFunc("POST /api/v1/sessions/{sid}/agents/{bid}/messages", g.authorize(g.agentSend))
@@ -125,6 +129,9 @@ func NewWithOverlayMode(s *session.Store, r *plugin.Registry, token, web string,
 	m.HandleFunc("/", g.static)
 	g.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if (g.remoteHost == "" && !loopbackHost(r.Host)) || (g.remoteHost != "" && (r.Host != g.remoteHost || (!g.devTSHTTP && r.TLS == nil) || (g.devTSHTTP && r.TLS != nil))) {
@@ -159,9 +166,6 @@ func NewWithOverlayMode(s *session.Store, r *plugin.Registry, token, web string,
 				writeError(w, 403, "invalid_origin")
 				return
 			}
-		}
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			w.Header().Set("Cache-Control", "no-store")
 		}
 		m.ServeHTTP(w, r)
 	})
