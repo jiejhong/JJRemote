@@ -1,6 +1,6 @@
 # PR3 real OpenCode acceptance
 
-2026-12-25. Isolated REDMI Windows and WSL Linux. Official npm platform binaries pinned OpenCode 2.0.29; no changes to the user's installed 2.6.4. Actual Go Gateway, SQLite ledger, native HTTP API, native SSE, and real browser; only the model provider is a deterministic local loopback chat-completions streaming fixture. No personal credentials/threads, hosted model, production, relay, or device operations.
+2026-12-25. Isolated Windows test host Windows and WSL Linux. Official npm platform binaries pinned OpenCode 2.0.29; no changes to the user's installed 2.6.4. Actual Go Gateway, SQLite ledger, native HTTP API, native SSE, and real browser; only the model provider is a deterministic local loopback chat-completions streaming fixture. No personal credentials/threads, hosted model, production, relay, or device operations.
 
 ## Real API probe
 

@@ -144,7 +144,7 @@ func TestLocalWorkbenchLifecycle(t *testing.T) {
 	}
 }
 func TestListenPolicy(t *testing.T) {
-	for _, addr := range []string{"0.0.0.0:8314", ":8314", "100.64.0.1:8314", "localhost:8314", "127.0.0.1:65536", "[::]:8314"} {
+	for _, addr := range []string{"0.0.0.0:8314", ":8314", "100.127.254.1:8314", "localhost:8314", "127.0.0.1:65536", "[::]:8314"} {
 		if ValidateAddr(addr) == nil {
 			t.Fatalf("allowed %s", addr)
 		}

@@ -4,7 +4,7 @@ PR3 adds an opt-in OpenCode 2.0.29 adapter alongside PR2 Codex. It does not inst
 
 ## Run
 
-Build as in README. Use an absolute **OpenCode 2.0.29** binary from the official platform package (@opencode/cli-windows-x64 or @opencode/cli-linux-x64). The existing REDMI OpenCode 2.6.4 was not used or changed: other protocol versions are refused.
+Build as in README. Use an absolute **OpenCode 2.0.29** binary from the official platform package (@opencode/cli-windows-x64 or @opencode/cli-linux-x64). The existing Windows test host OpenCode 2.6.4 was not used or changed: other protocol versions are refused.
 
 ```sh
 jjremote -data .jjremote -web web/dist \

@@ -8,7 +8,7 @@ JJRemote 是一套面向嵌入式设备与记录仪研发的多 Agent 远程工�
 
 **核心原则：工作台是插件容器，研发 Session 是统一上下文；Agent 与设备能力通过适配器接入。**
 
-V1 在 Windows DESKTOP 交付：
+V1 在 Windows development host 交付：
 - 多 Agent：Codex、Claude Code、OpenCode 原生会话的选择、创建、查看、消息发送、流式反馈、中断和权限审批；第三方配置的 Claude Code 不依赖官方登录。
 - 设备：屏幕直播、摄像头直播两个独立视频 Panel；COM/UART、USB ADB、串口 ADB（以现有设备桥接协议为准）、Telnet 调试，另有 Windows 本机终端。
 - Session：多个 Agent、多个设备和多个 Panel 实例可组合；切换窗口不丢任务或采集状态；浏览器断开后台仍运行；历史恢复。
@@ -61,7 +61,7 @@ flowchart TB
 
 后端才是会话唯一权威。页面连接时先取 snapshot，再按上次确认 seq 增量补齐并实时订阅；事件顺序和操作请求 ID 持久化。刷新页面不创建新 Agent，不重复发出消息。Agent 突然退出时应标注断开/失败并允许原 ID 恢复，不隐式新建。
 
-例：一个“R1 OTA 老化分析”Session 内可同时绑定 Claude Code、Codex 各一条原生会话，COM3、COM5 两个实例，前摄视频、LCD 屏幕、一个文件浏览器和统一事件时间轴。
+例：一个“recording-device OTA 老化分析”Session 内可同时绑定 Claude Code、Codex 各一条原生会话，COM3、COM5 两个实例，前摄视频、LCD 屏幕、一个文件浏览器和统一事件时间轴。
 
 # 4. 插件系统（最重要的架构约束）
 
@@ -136,11 +136,11 @@ type AgentAdapter interface {
 | --- | --- | --- |
 | Codex | 官方 [App Server](https://learn.chatgpt.com/docs/app-server)，Go 管理 stdio JSONL 或版本匹配的本地安全连接；initialize、thread list/read/start/resume、turn/start、事件与审批 | 绑定真实 thread ID/turn ID，busy 时排队或显式 steer；已开启 Desktop 线程须证明同一原生会话可接入，否则明确不支持接管 |
 | OpenCode | 官方 [Server API](https://opencode.ai/docs/build/api/)，HTTP 请求+原生事件流；版本检测，按已安装版本 API 使用 | 绑定实际 session ID；读取历史、发 prompt、订阅 message/turn 状态；既有 GC 原生适配可作为参考 |
-| Claude Code | [CLI Stream JSON / Agent SDK](https://code.claude.com/docs/en/cli-reference)，由 JJRemote 托管原生进程，保留原 session UUID；进程退出后显式 resume 原 ID | 第三方 API 网关可用（REDMI 真实模型已验证）；官方 Channels 需要 Anthropic 认证，可做可选模式。未验证任意既开 TUI，不能直接声称支持。API 受控权限审批，不自动跳过 |
+| Claude Code | [CLI Stream JSON / Agent SDK](https://code.claude.com/docs/en/cli-reference)，由 JJRemote 托管原生进程，保留原 session UUID；进程退出后显式 resume 原 ID | 第三方 API 网关可用（Windows test host 真实模型已验证）；官方 Channels 需要 Anthropic 认证，可做可选模式。未验证任意既开 TUI，不能直接声称支持。API 受控权限审批，不自动跳过 |
 
 同机三个 Engine 可共用 DeviceHub/ArtifactStore，但分别绑定原生身份；模型下拉菜单按各自 Provider 返回。对于会话正在运行的送达策略要区别排队、用户显式打断、勿重复提交。私密 Provider key 不传给浏览器或其他机器。
 
-参考源码：[Alma](https://github.com/yetone/alma) 的 Go/WS、Herdr 托管终端、共享 ledger 与文件发布（不复用其自建 Relay 方案）；[Alma 终端适配](https://github.com/yetone/alma/blob/e5fb076953c012d50d95c442c84137422164cc1e/server-go/internal/herdr/corecall2.go#L561-L677)；[Magpie 原生 Codex](https://github.com/yetone/magpie/blob/cc0891154c139b0d8827d7bf9b2d602ff4feb161/internal/provider/codex_continue.go#L310-L367)；复用 GooseCab 已开发的原生绑定、心跳/投递状态和相关测试设计（PR21/22/26 等；其中 PR26 尚 Draft、本机真模型通过、跨机补验待完成）。尽量复用经过验证的 adapter 模块，不 fork 整套 Alma，不复制其 Relay；涉及源码复用需保留 MIT 与第三方授权声明。
+参考源码：[Alma](https://github.com/yetone/alma) 的 Go/WS、Herdr 托管终端、共享 ledger 与文件发布（不复用其自建 Relay 方案）；[Alma 终端适配](https://github.com/yetone/alma/blob/e5fb076953c012d50d95c442c84137422164cc1e/server-go/internal/herdr/corecall2.go#L561-L677)；[Magpie 原生 Codex](https://github.com/yetone/magpie/blob/cc0891154c139b0d8827d7bf9b2d602ff4feb161/internal/provider/codex_continue.go#L310-L367)；复用 prior native-agent integration 已开发的原生绑定、心跳/投递状态和相关测试设计（PR21/22/26 等；其中 PR26 尚 Draft、本机真模型通过、跨机补验待完成）。尽量复用经过验证的 adapter 模块，不 fork 整套 Alma，不复制其 Relay；涉及源码复用需保留 MIT 与第三方授权声明。
 
 # 6. 设备、双路视频与远程调试
 
@@ -154,7 +154,7 @@ Device Registry 管理设备连接能力（设备序列号/IMEI、主机、COM�
 
 ## 6.2 两路独立视频
 - 屏幕：Android 使用 [scrcpy](https://github.com/Genymobile/scrcpy)，固定并测试 client/server 版本（其内部 wire 协议会变化）；嵌入 Linux 设备优先现有 framebuffer/DRM/屏幕导出接口（需验证来源、权限与性能），或外部 HDMI/USB 视频采集设备。若没有可靠屏幕导出，使用独立摄像头观察物理屏幕作为明确标注的替代源；不能假装有屏幕镜像。
-- 摄像头：优先现有记录仪预览码流，若 R1 私有 Wi-Fi 预览协议需写 adapter，接入现有 H.264/H.265 码流；IP 摄像头如 RTSP、USB UVC 则由相应采集服务接入。摄像头与屏幕不应混为同一个 stream ID。
+- 摄像头：优先现有记录仪预览码流，若 recording-device 私有 Wi-Fi 预览协议需写 adapter，接入现有 H.264/H.265 码流；IP 摄像头如 RTSP、USB UVC 则由相应采集服务接入。摄像头与屏幕不应混为同一个 stream ID。
 - 转发：[MediaMTX](https://mediamtx.org/docs/read/webrtc) 做 RTP/RTSP 到 WebRTC/WHEP，接入专用私网，不兼容编码才转码。优先 H.264 减少浏览器兼容风险；不要求设备在直播中转码。
 - 目标：屏幕 720p 10–15fps、摄像头 720p 25fps；局域网/优质私网端到端 P95 ≤500ms 为首版验收目标（实际按实测调整），错误/空闲屏幕、重连、丢帧、编码兼容均单独标注，不能用增加延迟掩盖卡顿。两路各自限带宽、缺帧反馈，低带宽可降分辨率。控制通道必须可靠且不与视频帧队列共用。
 - 采集与回看：快照/录像输出为 session artifact，按设备和 stream ID 分段记录 UTC+设备时间。仅记录用户启用的源，视频文件保存限制和自动清理策略明确；不得无意采集隐私画面。
@@ -232,7 +232,7 @@ JJRemote/
 
 # 网络架构决策
 
-**Tailscale 优先、兼容 N2N。** 用户于 2026-12-25 22:04 修订先前 TS-only 要求，仍不开发独立 JJRemote Relay Server。控制、文件、媒体通过用户授权的现有 overlay；开发默认 loopback。TS 模式精确验证 Tailscale IP，N2N 模式要求运营方指定现有真实接口、唯一静态 IPv4 地址和 /24–/30 精确子网，启动和每次 HTTP 请求/WSS 握手再检查接口；远程必须 TLS、精确 Host/Origin、应用身份/权限/审计。N2N 直接来源 CIDR 校验不代替操作系统 ACL。两种模式互斥，无自动网络安装/路由/ACL 修改；不将 11/8 整体认作私网。媒体路由与 ICE/延迟后续分别实测；无自研 relay/TURN 或公网入口。
+**Tailscale 优先、兼容 N2N。** 用户于 2026-12-25 22:04 修订先前 TS-only 要求，仍不开发独立 JJRemote Relay Server。控制、文件、媒体通过用户授权的现有 overlay；开发默认 loopback。TS 模式精确验证 Tailscale IP，N2N 模式要求运营方指定现有真实接口、唯一静态 IPv4 地址和 /24–/30 精确子网，启动和每次 HTTP 请求/WSS 握手再检查接口；远程必须 TLS、精确 Host/Origin、应用身份/权限/审计。N2N 直接来源 CIDR 校验不代替操作系统 ACL。两种模式互斥，无自动网络安装/路由/ACL 修改；不将 an arbitrary public /8 整体认作私网。媒体路由与 ICE/延迟后续分别实测；无自研 relay/TURN 或公网入口。
 
 # 10. Alma 借鉴后的工程约束（2026-12-25 确认）
 

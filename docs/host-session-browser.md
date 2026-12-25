@@ -36,7 +36,7 @@ UI 主路径：`主机列表 → 选主机 → Agent 列表 → 原生 Session/�
 
 ## 4. 验收门槛
 
-1. DESKTOP + REDMI（或 Mac）至少两台已授权研发主机：客户端可手动添加 TS IP / DNS、切换 Host、显示 Host ID/在线/断线，错误 Host ID、证书或 token 拒绝。没有额外 Relay，不暴露公网。手机 Web 客户端使用同一协议。
+1. development host + Windows test host（或 Mac）至少两台已授权研发主机：客户端可手动添加 TS IP / DNS、切换 Host、显示 Host ID/在线/断线，错误 Host ID、证书或 token 拒绝。没有额外 Relay，不暴露公网。手机 Web 客户端使用同一协议。
 2. 每个引擎至少两条已存在的原生 Session（专用测试 profile，不读取私人历史），列表分页选择准确，点击 A 与 B 时 native ID、历史及后续消息不串线；刷新/断线保留同一 binding；列表内未配置/不支持/未登录会明确提示。另测存在但仍由外部 TUI 使用的 Session：如果无法证实可安全接管，调试拒绝，旁观能力如实标记。
 3. 三个独立客户端身份、同一原生 Session 同时测试：两个同时申请 debug 只一个成功，至少两名 observer 同时看到实时增量且所有写接口均 403/冲突；未获授权的用户连读也失败。不同原生 Session可各有一名调试者。不同 LabSession 对同一 native ID 不可绕过限制。
 4. 调试者断网，任务继续；lease 过期后另一授权操作员获唯一控制权，原客户端重连仍可旁观但旧 lease/fence 写被拒绝；明确转移测试，busy/uncertain 不重复请求。记录实际原生 model fixture 调用数和持久事件 seq、真实浏览器 UI，真实 hosted 模型和私网跨机结果分开标注。
