@@ -52,7 +52,7 @@ PR1–9 已实现（各 PR 的合并状态以 GitHub 为准）。已验证 Windo
 
 **macOS（Apple Silicon / Intel）**
 
-在终端检查已安装的工具：`go version`、`node --version`、`npm --version`。缺少工具时可通过 [Homebrew](https://brew.sh/) 安装 Go 与 Node.js；不需要在全局安装 npm 插件。Mac Mini 实测 Apple Silicon、Go 1.27.4、Node.js 26.10.0。
+在终端检查已安装的工具：`go version`、`node --version`、`npm --version`。缺少工具时可通过 [Homebrew](https://brew.sh/) 安装 Go 与 Node.js；不需要在全局安装 npm 插件。macOS test host 实测 Apple Silicon、Go 1.27.4、Node.js 26.10.0。
 
     cd JJRemote
     ( cd web && npm ci && npm run build )
@@ -125,7 +125,7 @@ See [Host / Native Session browser and scoped leases](docs/verification/pr7-host
 
 ## PR8 macOS
 
-见 [Mac Mini 实机验收、原生 CLI 生命周期及 UART 边界](docs/verification/pr8-macos.md)。
+见 [macOS test host 实机验收、原生 CLI 生命周期及 UART 边界](docs/verification/pr8-macos.md)。
 
 ## PR9 现有 N2N 私网
 
