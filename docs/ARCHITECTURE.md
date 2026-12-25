@@ -233,3 +233,33 @@ JJRemote/
 # 网络架构决策
 
 **TS-only。** 用户明确不开发独立 JJRemote Relay Server。控制、文件和媒体都只在已授权的 Tailnet 内访问；本机开发默认 loopback，远程绑定 TS 接口，宿主 ACL 加应用身份/权限/TLS。TS 的点对点与 DERP 由 Tailnet 管理，应用只检测连通/带宽/延迟；无自建 Relay、无公网入口、无需公网信令。WebRTC 的 ICE 应公布 Tailnet 可达候选地址，验证点对点和 TS DERP 路径下两路视频；遇不可达先检查地址候选、ACL与设备入网，不擅自开放公网或引入 TURN。浏览器设备需加入指定 Tailnet。
+
+# 10. Alma 借鉴后的工程约束（2026-12-25 确认）
+
+完整评审见 [Alma 架构借鉴与落地建议](alma-architecture-review.md)。以下作为 JJRemote 后续实现及验收的约束，已通过的基础框架不重写。
+
+## 10.1 单一权威状态账本
+
+- Gateway 持有权威业务状态与 SQLite 事件日志，业务状态更新和对应事件在同一个事务中提交；任何客户端不独立维护可写业务数据库。事件采用 Session 内递增 `seq`，身份层级为 `LabSessionID / AgentBindingID / nativeSessionID / turnID / itemID`，命令携带稳定 `clientRequestID`；不依赖不同电脑的物理时钟排序。
+- Snapshot 与事件游标必须来自同一一致性边界，并带 `watermarkSeq`，客户端从 watermark 后恢复事件；来自较早请求的快照、缓存元数据更新、重复事件均不得覆盖较新已收到的回复。删除/回滚须显式 tombstone 或权威版本切换；乐观发送由稳定 request key 与最终服务端记录合并。发现 seq 缺口先恢复并校验，不能悄悄跳过。
+- 断线恢复不是重新发送 Agent 请求：持续保存请求接受与原生 turn 确认状态，对不确定执行显示明确状态，查询历史后人工决定，不自动重播。命令、设备写、审批和租约使用独立幂等标识与真实身份。
+
+## 10.2 独立 Gateway、原生 Agent 与插件生命周期
+
+- Go Gateway 是常驻服务；浏览器及桌面壳只做展示、输入和订阅。关闭界面或暂时断网不得中断活跃任务；受控 Agent、终端、媒体和设备采集进程分别管理、按需创建、带健康检查和可观测启动/退出原因。闲置回收不得结束活跃任务或丢失原生身份；Gateway 退出/主机崩溃的恢复能力须按各 Harness 实际限制验证。
+- HTTP/REST 提供查询、快照、回放和控制；WSS 作为低延迟推送，与 REST 共用事件结构和校验；断开可从已确认游标继续。发送端与订阅端通过授权 scope 严格隔离；缓压、慢客户端、超大文件/媒体数据不得阻塞 Agent 和控制事件。
+- 插件 manifest 需声明 capabilities、调用输入与权限分类，通过简短索引按需发现详细 CLI/MCP schema 或技能文档。读/写/危险命令拥有独立 ACL、租约与审批；不因动态加载能力而扩大权限。先验证是否真的减少无用上下文，不预承诺 token 或 cache 命中率。
+
+## 10.3 同契约测试、真实验收与事故复盘
+
+- Go 和 TS 共享可版本化协议样例、schema、测试向量；若后续增加原生 UI，新增端沿用此测试矩阵。最少涵盖事件乱序和重复、旧快照晚到、切换会话、乐观气泡、删除/回滚、丢失或重复 delta、断线恢复、未确认请求、并发/权限与设备写租约。
+- 在 docs/postmortem/ 记录实际事故：版本、最小复现、影响、证据、根因或未定项、修复提交、回归测试与复测状态。在改相关模块之前检索已有复盘；新回归必须加入 CI。无证据不得捏造根因或实测通过。
+- 两路视频独立流与控制/日志事件隔离，保持既有 Tailscale/Headscale 私网，不自建 Relay Server；实际直连/DERP、WHEP/ICE、解码与时延必须验证。
+
+## 10.4 UI 技术选型
+
+V1 保留 React/TypeScript，Electron 使用同一套 Web build 的瘦壳。Alma 原生 Go/MyGo 与 WASM 是后续性能对比对象；不提前引入第二套 UI、不盲目迁移。基于真实双视频+Agent+串口负载比较启动时间、内存 PSS/RSS、CPU/GPU、帧率、输入延迟、移动端与插件开发成本，再决定是否调整。TS-only 网络决策不受此选型影响。
+
+# 11. 主机和原生会话双层连接（用户确认 2026-12-25）
+
+[Host / Agent / Native Session 浏览器设计](host-session-browser.md) 为独立模块，区分 Host 地址与鉴权、Engine 能力发现、原生 Session 连接。身份为 hostId + engine + profileScopeId + nativeSessionId；连接必须附着原 ID，不自动换线程。用户明确要求两种模式：调试模式，每条原生 Session 在 Gateway 参控入口最多一个持有独占写租约的客户端；旁观模式，多用户仅实时观看，禁止交互注入、审批、中断及状态修改。授权和写租约 (fence) 由 Gateway 执行，原生 TUI/Desktop 若无法安全协调独占控制，只能旁观或提示不支持调试。客户端关闭不杀后台任务，未知请求不盲重发。使用已有 TS-only、事件账本、游标回放和权限体系。
