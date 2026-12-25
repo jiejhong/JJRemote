@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/jiejhong/JJRemote/internal/agenthub"
+	"github.com/jiejhong/JJRemote/internal/device"
 	"github.com/jiejhong/JJRemote/internal/plugin"
 	"github.com/jiejhong/JJRemote/internal/session"
 )
@@ -28,20 +29,33 @@ type Gateway struct {
 	token    string
 	web      string
 	agents   *agenthub.Hub
+	devices  *device.Manager
 	socket   socketState
 	handler  http.Handler
 }
 
 func New(s *session.Store, r *plugin.Registry, token, web string, hubs ...*agenthub.Hub) (http.Handler, error) {
+	var hub *agenthub.Hub
+	if len(hubs) > 0 {
+		hub = hubs[0]
+	}
+	return NewWithDevices(s, r, token, web, hub, nil)
+}
+func NewWithDevices(s *session.Store, r *plugin.Registry, token, web string, hub *agenthub.Hub, devices *device.Manager) (http.Handler, error) {
 	if len(token) < 32 || len(token) > 256 || strings.ContainsAny(token, "\r\n\t ") {
 		return nil, errors.New("owner token must contain 32–256 non-whitespace characters")
 	}
-	g := &Gateway{store: s, registry: r, token: token, web: web}
-	if len(hubs) > 0 {
-		g.agents = hubs[0]
-	}
+	g := &Gateway{store: s, registry: r, token: token, web: web, agents: hub, devices: devices}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", g.health)
+	m.HandleFunc("GET /api/v1/device-targets", g.authorize(g.deviceTargets))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/device/connect", g.authorize(g.deviceConnect))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/device/heartbeat", g.authorize(g.deviceHeartbeat))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/device/disconnect", g.authorize(g.deviceDisconnect))
+	m.HandleFunc("POST /api/v1/sessions/{sid}/panels/{pid}/device/write", g.authorize(g.deviceWrite))
+	m.HandleFunc("GET /api/v1/sessions/{sid}/panels/{pid}/device/logs", g.authorize(g.deviceLogs))
+	m.HandleFunc("GET /api/v1/sessions/{sid}/panels/{pid}/device/requests/{rid}", g.authorize(g.deviceReceipt))
+
 	m.HandleFunc("GET /api/v1/plugins", g.authorize(g.plugins))
 	m.HandleFunc("GET /api/v1/sessions", g.authorize(g.sessions))
 	m.HandleFunc("POST /api/v1/sessions", g.authorize(g.createSession))
@@ -183,9 +197,12 @@ func (g *Gateway) health(w http.ResponseWriter, r *http.Request) {
 }
 func (g *Gateway) plugins(w http.ResponseWriter, r *http.Request) {
 	list := g.registry.List()
-	if g.agents == nil {
-		list = slices.DeleteFunc(list, func(m plugin.Manifest) bool { return !m.Simulated })
-	}
+	list = slices.DeleteFunc(list, func(m plugin.Manifest) bool {
+		if plugin.IsDevice(m.ID) {
+			return g.devices == nil || !g.devices.HasKind(plugin.DeviceKind(m.ID))
+		}
+		return m.ID == "agent.chat" && g.agents == nil
+	})
 	writeJSON(w, 200, list)
 }
 func (g *Gateway) sessions(w http.ResponseWriter, r *http.Request) {
@@ -248,6 +265,16 @@ func (g *Gateway) addPanel(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	if plugin.IsDevice(in.PluginID) {
+		if g.devices == nil {
+			writeError(w, 422, "unsupported")
+			return
+		}
+		if e := g.devices.ValidatePanel(in.PluginID, in.Config); e != nil {
+			deviceError(w, e)
+			return
+		}
+	}
 	x, e := g.store.AddPanel(r.Context(), r.PathValue("sid"), in.PluginID, in.Config)
 	if e != nil {
 		resultError(w, e)
@@ -262,7 +289,12 @@ func (g *Gateway) changeClosed(w http.ResponseWriter, r *http.Request, closed bo
 	if !readJSON(w, r, &empty) {
 		return
 	}
-	e := g.store.SetClosed(r.Context(), r.PathValue("sid"), r.PathValue("pid"), closed)
+	var e error
+	if closed && g.devices != nil {
+		e = g.devices.ClosePanel(r.Context(), r.PathValue("sid"), r.PathValue("pid"))
+	} else {
+		e = g.store.SetClosed(r.Context(), r.PathValue("sid"), r.PathValue("pid"), closed)
+	}
 	if e != nil {
 		resultError(w, e)
 		return

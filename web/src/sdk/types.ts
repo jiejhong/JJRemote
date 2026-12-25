@@ -6,9 +6,9 @@ export interface Manifest {
 export interface LabSession { id: string; title: string; columns: 1|2; seq: number; createdAt: string }
 export interface PanelInstance {
   id: string; sessionId: string; pluginId: string; pluginVersion: string;
-  config: {label?: string}; position: number; closed: boolean; lastReply: string;
+  config: {label?: string;targetId?:string}; position: number; closed: boolean; lastReply: string;
 }
-export interface Snapshot { schemaVersion:1; watermark:number; session: LabSession; panels: PanelInstance[]; agents: AgentBinding[] }
+export interface Snapshot { schemaVersion:1; watermark:number; session: LabSession; panels: PanelInstance[]; agents: AgentBinding[];devices?:DeviceState[] }
 export interface JournalEvent {
   id:string; seq: number; sessionId: string; type: string; instanceId?: string; ts: string; payload: unknown;
 }
@@ -36,4 +36,18 @@ export interface AgentPanelSDK {
   resume(sid:string,bid:string):Promise<void>;
   interrupt(sid:string,bid:string,requestId:string):Promise<void>;
   history(sid:string,bid:string,cursor?:string):Promise<NativeHistoryPage>;
+}
+export interface DeviceTarget{id:string;kind:string;label:string;fixture:boolean;transport:string;identity?:string}
+export interface DeviceLog{seq:number;utc:string;monoNs:number;runId:string;direction:string;data:string;requestId?:string}
+export interface DeviceState{panelId:string;sessionId:string;targetId:string;kind:string;status:string;mode:string;detail:string;logSeq:number;logs:DeviceLog[]}
+export interface DeviceLease{leaseToken:string;mode:'writer'|'observer';expiresInSeconds:number}
+export interface DeviceReceipt{id:string;status:string}
+export interface DeviceLogPage{logs:DeviceLog[];earliestSeq:number;latestSeq:number;hasMore:boolean}
+export interface DevicePanelSDK{
+ deviceConnect(sid:string,pid:string,mode:string):Promise<DeviceLease>;
+ deviceHeartbeat(sid:string,pid:string,leaseToken:string):Promise<void>;
+ deviceDisconnect(sid:string,pid:string,leaseToken:string):Promise<void>;
+ deviceWrite(sid:string,pid:string,leaseToken:string,requestId:string,data:string):Promise<DeviceReceipt>;
+ deviceLogs(sid:string,pid:string,after:number):Promise<DeviceLogPage>;
+ deviceReceipt(sid:string,pid:string,rid:string):Promise<DeviceReceipt>;
 }

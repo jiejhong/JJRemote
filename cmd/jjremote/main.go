@@ -22,6 +22,7 @@ import (
 	"github.com/jiejhong/JJRemote/internal/agent/codex"
 	"github.com/jiejhong/JJRemote/internal/agent/opencode"
 	"github.com/jiejhong/JJRemote/internal/agenthub"
+	"github.com/jiejhong/JJRemote/internal/device"
 	"github.com/jiejhong/JJRemote/internal/gateway"
 	"github.com/jiejhong/JJRemote/internal/plugin"
 	"github.com/jiejhong/JJRemote/internal/session"
@@ -34,7 +35,7 @@ func main() {
 	}
 }
 func run() error {
-	var addr, data, web, codexBin, ocBin, ocProvider, ocModel, claudeBin, claudeProvider, claudeModel, tlsCert, tlsKey string
+	var addr, data, web, codexBin, ocBin, ocProvider, ocModel, claudeBin, claudeProvider, claudeModel, tlsCert, tlsKey, deviceConfig string
 	flag.StringVar(&addr, "addr", "127.0.0.1:8314", "literal loopback listen address")
 	flag.StringVar(&data, "data", ".jjremote", "private data directory")
 	flag.StringVar(&web, "web", "web/dist", "built web assets directory")
@@ -47,6 +48,7 @@ func run() error {
 	flag.StringVar(&ocModel, "opencode-model", "", "explicit local provider model ID")
 	flag.StringVar(&tlsCert, "tls-cert", "", "optional local TLS certificate PEM")
 	flag.StringVar(&tlsKey, "tls-key", "", "optional local TLS private key PEM")
+	flag.StringVar(&deviceConfig, "device-config", "", "absolute local private device allowlist JSON")
 	flag.Parse()
 	if (tlsCert == "") != (tlsKey == "") {
 		return errors.New("both TLS flags required")
@@ -85,7 +87,11 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	reg, e := plugin.Builtins()
+	targets, e := device.Load(deviceConfig)
+	if e != nil {
+		return e
+	}
+	reg, e := plugin.BuiltinsDevices()
 	if e != nil {
 		return e
 	}
@@ -94,6 +100,14 @@ func run() error {
 		return e
 	}
 	defer store.Close()
+	if e = store.ResetDevices(context.Background()); e != nil {
+		return e
+	}
+	devices, e := device.New(store, filepath.Join(a, "device-workspaces"), targets)
+	if e != nil {
+		return e
+	}
+	defer devices.Close()
 	if e = store.MarkInterruptedByRestart(context.Background()); e != nil {
 		return e
 	}
@@ -136,7 +150,7 @@ func run() error {
 		}
 		defer hub.Close()
 	}
-	h, e := gateway.New(store, reg, token, web, hub)
+	h, e := gateway.NewWithDevices(store, reg, token, web, hub, devices)
 	if e != nil {
 		return e
 	}

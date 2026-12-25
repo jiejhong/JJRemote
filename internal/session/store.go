@@ -57,6 +57,7 @@ type Snapshot struct {
 	Session       Session         `json:"session"`
 	Panels        []Panel         `json:"panels"`
 	Agents        []agent.Binding `json:"agents"`
+	Devices       []DeviceState   `json:"devices"`
 }
 type Event struct {
 	ID         string          `json:"id"`
@@ -107,7 +108,7 @@ func Open(path string, r *plugin.Registry) (*Store, error) {
 		}
 	}
 	var version int
-	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version > 2 {
+	if err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version > 3 {
 		db.Close()
 		return nil, fmt.Errorf("unsupported database schema version %d: %v", version, err)
 	}
@@ -139,6 +140,22 @@ PRAGMA user_version=1;`
 			return nil, e
 		}
 		if _, e = tx.ExecContext(ctx, agentSchema); e != nil {
+			tx.Rollback()
+			db.Close()
+			return nil, e
+		}
+		if e = tx.Commit(); e != nil {
+			db.Close()
+			return nil, e
+		}
+	}
+	if version < 3 {
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			db.Close()
+			return nil, e
+		}
+		if _, e = tx.ExecContext(ctx, deviceSchema); e != nil {
 			tx.Rollback()
 			db.Close()
 			return nil, e
@@ -258,6 +275,10 @@ func (s *Store) Snapshot(ctx context.Context, id string) (Snapshot, error) {
 		return Snapshot{}, e
 	}
 	rows.Close()
+	out.Devices, e = listDevices(ctx, tx, id)
+	if e != nil {
+		return Snapshot{}, e
+	}
 	out.Agents, e = listAgents(ctx, tx, id)
 	if e != nil {
 		return Snapshot{}, e
@@ -346,7 +367,7 @@ func sessionExists(ctx context.Context, tx *sql.Tx, id string) error {
 }
 func (s *Store) AddPanel(ctx context.Context, sid, pluginID string, config json.RawMessage) (Panel, error) {
 	entry, ok := s.registry.Find(pluginID)
-	if !ok || !entry.Manifest.Simulated {
+	if !ok || (!entry.Manifest.Simulated && !plugin.IsDevice(pluginID)) {
 		return Panel{}, ErrUnsupported
 	}
 	cfg, e := entry.Validate(config)
@@ -386,6 +407,19 @@ func (s *Store) AddPanel(ctx context.Context, sid, pluginID string, config json.
 	}
 	if e = event(ctx, tx, sid, "panel.created", id, x); e != nil {
 		return Panel{}, e
+	}
+	if plugin.IsDevice(pluginID) {
+		var c plugin.DeviceConfig
+		if e = json.Unmarshal(cfg, &c); e != nil {
+			return Panel{}, e
+		}
+		d := DeviceState{PanelID: id, SessionID: sid, TargetID: c.TargetID, Kind: plugin.DeviceKind(pluginID), Status: "disconnected", Logs: []DeviceLog{}}
+		if _, e = tx.ExecContext(ctx, "INSERT INTO device_states(panel_id,session_id,target_id,kind,status,mode,detail,log_seq) VALUES(?,?,?,?,?,'','',0)", id, sid, d.TargetID, d.Kind, d.Status); e != nil {
+			return Panel{}, e
+		}
+		if e = event(ctx, tx, sid, "device.created", id, map[string]any{"device": d}); e != nil {
+			return Panel{}, e
+		}
 	}
 	return x, tx.Commit()
 }
