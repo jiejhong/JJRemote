@@ -97,6 +97,7 @@ stream_max_retries = 0
    await page.route('**/session-connections',async route=>{if(!intercepted&&route.request().method()==='POST'){intercepted=true;const response=await route.fetch();await held;await route.fulfill({response})}else await route.continue()});
    try{
     await page.getByRole('button',{name:'绑定 Codex 原生面板'}).click();
+    await page.getByTestId('native-technical').locator('summary').click();
     await expect(page.getByTestId('native-thread')).toBeVisible({timeout:20000});
     await expect.poll(()=>intercepted).toBeTruthy();
     await expect(page.getByTestId('native-mode')).not.toHaveText('debug');
@@ -141,6 +142,24 @@ stream_max_retries = 0
   await expect(page.getByTestId('native-output').last()).toHaveText('JJ-BROWSER-INTERRUPT',{timeout:15000});
   await page.getByRole('button',{name:'中断本轮'}).click();
   await expect(page.getByTestId('native-status').last()).toHaveText('已中断',{timeout:15000});
+  expect(calls.filter(x=>x==='JJ-BROWSER-INTERRUPT')).toHaveLength(1);
+  await page.getByLabel('选择插件').selectOption('demo.echo');
+  await page.getByLabel('模拟面板名称').fill('模拟回显验证');
+  await page.getByRole('button',{name:'新增模拟面板'}).click();
+  await page.getByRole('button',{name:'分屏'}).click();
+  await expect(page.locator('.chat-column')).toBeVisible();
+  await expect(page.locator('.plugin-column').getByTestId('panel').filter({hasText:'模拟回显验证'})).toBeVisible();
+  const out=process.env.JJREMOTE_UI_SCREENSHOT_DIR;
+  if(out)await page.screenshot({path:path.join(out,'chromium-1440-paper-workbench.png'),fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  await expect(page.locator('.chat-column')).toBeVisible();
+  await page.getByRole('button',{name:/^插件/}).click();
+  await expect(page.locator('.chat-column')).toBeHidden();
+  await expect(page.locator('.plugin-column').getByTestId('panel').filter({hasText:'模拟回显验证'})).toBeVisible();
+  if(out)await page.screenshot({path:path.join(out,'chromium-390-paper-plugins.png'),fullPage:true});
+  await page.getByRole('button',{name:/^对话/}).click();
+  await expect(page.locator('.chat-column')).toBeVisible();
+  await expect(page.getByTestId('native-thread')).toHaveText(a);
   expect(calls.filter(x=>x==='JJ-BROWSER-INTERRUPT')).toHaveLength(1);
  });
 });

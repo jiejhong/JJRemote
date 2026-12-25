@@ -64,9 +64,9 @@ export function AgentChatPanel({panel,binding,agentApi,busy,onInvoke}:PanelProps
   }catch{setHistoryError('无法读取原生历史：请确认同一专用 Profile 和 native thread ID。')}
  };
  return <div className="native-chat" data-testid="native-chat">
-  <div className="native-meta"><span className="native-pill">原生 {engineLabel}</span><span>{binding.cliVersion} · {binding.profileRef}</span><code data-testid="native-thread">{binding.nativeThreadId}</code></div>
+  <div className="native-meta"><span className="mode-label">{engineLabel} 原生会话</span><details className="technical-details" data-testid="native-technical"><summary>技术详情</summary><small>版本与 Profile：{binding.cliVersion} · {binding.profileRef}</small><code data-testid="native-thread">{binding.nativeThreadId}</code></details></div>
   <div className="native-actions">
-   <span data-testid="native-mode">{connection?.mode||'未连接'}</span>
+   <span className="sr-only" data-testid="native-mode">{connection?.mode||'未连接'}</span><span className="mode-label">{connection?.mode==='debug'?'调试 · 单写':connection?.mode==='observer'?'旁观 · 只读':'未连接'}</span>
    <button disabled={busy||connection?.mode==='debug'} onClick={()=>acquire('debug')}>申请调试</button>
    <button disabled={busy||connection?.mode==='observer'} onClick={()=>acquire('observer')}>仅旁观</button>
    <button disabled={busy||!connection} onClick={release}>释放连接</button>
@@ -77,14 +77,19 @@ export function AgentChatPanel({panel,binding,agentApi,busy,onInvoke}:PanelProps
   </div>
   {leaseNotice&&<p className="error">{leaseNotice}</p>}
   <div className="transcript" aria-live="polite">
+  {historyLoaded&&<div className="native-history"><h4>原生历史（最近在前）</h4>
+    {history.length===0&&<p className="muted">尚无可读取的持久化历史。</p>}
+    {history.map(item=><div data-testid="history-item" className="history-item" key={item.id}><small>{item.type==='userMessage'||item.type==='user'?'你':item.type==='agentMessage'||item.type==='assistant'?'助手':'原生记录'}</small><p>{item.text||'工具事件 · 内容不公开'}</p></div>)}
+    {cursor&&<button onClick={()=>void read(true)}>读取前一页</button>}
+  </div>}
    {binding.requests.length===0&&!pendingID&&<div className="muted">尚无本工作台发送的消息。消息通过原生 Agent，非模拟回复。</div>}
    {binding.requests.map(r=><section className="native-turn" key={r.id} data-testid="native-turn">
     <div className="bubble user"><small>你</small><p>{r.input}</p></div>
-    <div className="bubble assistant"><small>{engineLabel} · <span data-testid="native-status">{labels[r.status]||r.status}</span>{r.nativeTurnId&&<code>{r.nativeTurnId}</code>}</small>
+    <div className="bubble assistant"><small>{engineLabel} · <span data-testid="native-status">{labels[r.status]||r.status}</span></small>
       <p data-testid="native-output">{r.output||'…'}</p>{r.detail&&<span className="muted">{r.detail}</span>}
     </div>
    </section>)}
-   {pendingID&&!binding.requests.some(r=>r.id===pendingID)&&<section data-testid="pending-turn" className="native-turn"><div className="bubble user"><small>待核对 · {pendingID}</small><p>{pendingText||'上次发送结果尚未确认'}</p></div></section>}
+   {pendingID&&!binding.requests.some(r=>r.id===pendingID)&&<section data-testid="pending-turn" className="native-turn"><div className="bubble user"><small>待核对</small><p>{pendingText||'上次发送结果尚未确认'}</p></div></section>}
   </div>
   {pendingID&&<div className="error">发送状态尚待确认，不会自动重发。<button type="button" disabled={busy} onClick={checkPending}>核对上次请求</button>{pendingChecked&&<span>服务端尚无此 ID；若确认重试，请输入原文，保留同一请求 ID。</span>}</div>}
   {active?.status==='uncertain'&&<div className="error">本轮结果未确认，请先恢复原线程；系统不会重复发送。</div>}
@@ -92,12 +97,8 @@ export function AgentChatPanel({panel,binding,agentApi,busy,onInvoke}:PanelProps
    <label>原生输入<textarea aria-label="原生输入" rows={3} maxLength={8192} value={text} onChange={e=>setText(e.target.value)} placeholder={`仅向当前专用 ${engineLabel} 线程发送`} /></label>
    <button type="submit" className="primary" disabled={busy||connection?.mode!=="debug"||!!active||!text.trim()||Boolean(pendingID&&!pendingChecked)}>{pendingID?"重试同一请求":"发送原生消息"}</button>
   </form>
-  <p className="muted">{binding.engine!=="codex"?"对话模式，拒绝工具权限":"只读 sandbox"} · 不自动批准权限请求 · 忙时不追加输入 · 浏览器以事件游标增量恢复。</p>
+  <details className="technical-details"><summary>连接与权限说明</summary><p className="muted">{binding.engine!=="codex"?"对话模式，拒绝工具权限":"只读 sandbox"} · 不自动批准权限请求 · 忙时不追加输入 · 浏览器以事件游标增量恢复。</p></details>
   {historyError&&<div role="alert" className="error">{historyError}</div>}
-  {historyLoaded&&<div className="native-history"><h4>原生历史（最近在前）</h4>
-    {history.length===0&&<p className="muted">尚无可读取的持久化历史。</p>}
-    {history.map(item=><div data-testid="history-item" className="history-item" key={item.id}><small>{item.type} · turn {item.turnId}</small><p>{item.text||'工具事件 · 内容不公开'}</p></div>)}
-    {cursor&&<button onClick={()=>void read(true)}>读取前一页</button>}
-  </div>}
+
  </div>
 }

@@ -107,6 +107,7 @@ stream_max_retries = 0
   const create=async(title:string)=>{
    await page.locator('.create input').fill(title);await page.locator('.create button').click();
    await expect(page.getByRole('heading',{name:title})).toBeVisible();await page.locator('.add select').first().selectOption('agent.chat');await page.locator('.add button[type=submit]').click();
+   await page.getByTestId('native-technical').locator('summary').click();
    await expect(page.getByTestId('native-thread')).toBeVisible({timeout:20000});return (await page.getByTestId('native-thread').textContent())!;
   };
   const first=await create('Reliability A');
@@ -172,6 +173,7 @@ stream_max_retries = 0
   });
   try{
    await page.locator('.add select').first().selectOption('agent.chat');await page.locator('.add button[type=submit]').click();
+   await page.getByTestId('native-technical').locator('summary').click();
    await expect(page.getByTestId('native-thread')).toBeVisible({timeout:20000});
    await expect.poll(()=>intercepted).toBeTruthy();
    await expect(page.getByTestId('native-mode')).not.toHaveText('debug');
