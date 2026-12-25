@@ -82,3 +82,61 @@ func TestReconcileExactNativeClientIDNeverResubmits(t *testing.T) {
 		t.Fatalf("recovery not exact: %+v", req)
 	}
 }
+
+func TestUncertainDuplicateInterruptIsDurablyIdempotent(t *testing.T) {
+	ctx := context.Background()
+	r, _ := plugin.Builtins()
+	root := t.TempDir()
+	s, err := session.Open(filepath.Join(root, "db"), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	lab, err := s.Create(ctx, "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := agent.NativeBinding{Engine: "codex", ThreadID: "01a2aab4-ba8b-7c71-9b05-a0344a73ec27", Cwd: filepath.Join(root, "cwd"), ProfileRef: "jjremote-codex", CLIVersion: "0.179.0"}
+	b, err := s.RegisterAgent(ctx, lab.ID, "Codex", native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := New(s, &recoveryFixture{}, filepath.Join(root, "work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	const rid = "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa"
+	if _, _, err = s.BeginAgentRequest(ctx, lab.ID, b.ID, rid, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	update := func(status, kind string) {
+		t.Helper()
+		if err := s.UpdateAgentTurn(ctx, b, rid, "native-turn", status, kind, "", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update("running", "agent.turn.started")
+	update("uncertain", "agent.request.uncertain")
+	if err := h.Interrupt(ctx, lab.ID, b.ID, rid); err != session.ErrConflict {
+		t.Fatalf("unknown interrupt treated as accepted: %v", err)
+	}
+	if err := s.UpdateAgentTurn(ctx, b, rid, "native-turn", "interrupting", "agent.interrupt.requested", "", "", ""); err != session.ErrConflict {
+		t.Fatalf("stale running state permitted fresh interrupt: %v", err)
+	}
+	update("running", "agent.turn.started")
+	update("interrupting", "agent.interrupt.requested")
+	if found, err := s.InterruptRequested(ctx, b, rid, "different-turn"); err != nil || found {
+		t.Fatalf("foreign native turn matched: %v %v", found, err)
+	}
+	update("uncertain", "agent.request.uncertain")
+	for i := 0; i < 2; i++ {
+		if err := h.Interrupt(ctx, lab.ID, b.ID, rid); err != nil {
+			t.Fatalf("accepted retry: %v", err)
+		}
+	}
+	req, err := s.AgentRequest(ctx, lab.ID, b.ID, rid)
+	if err != nil || req.Status != "uncertain" {
+		t.Fatalf("retry changed uncertainty: %+v %v", req, err)
+	}
+}
