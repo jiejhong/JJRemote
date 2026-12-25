@@ -29,7 +29,7 @@ export interface AgentRequest {
   id:string; bindingId:string; input:string; nativeTurnId?:string; status:string; output:string; detail?:string;
 }
 export interface NativeHistoryItem { id:string; turnId:string; type:string; clientId?:string; text?:string }
-export interface NativeHistoryPage { items:NativeHistoryItem[]; nextCursor?:string }
+export interface NativeHistoryPage { items:NativeHistoryItem[]; nextCursor?:string; olderCursor?:string }
 export interface AgentPanelSDK {
  getBindingConnection(id:string):NativeConnection|undefined;
  subscribeBindingConnection(id:string,listener:(value:NativeConnection|undefined)=>void):()=>void;
