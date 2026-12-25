@@ -165,3 +165,25 @@ func (h *Hub) ObserveHistory(ctx context.Context, b agent.Binding, cursor string
 	}
 	return c.ObserveHistory(ctx, b.NativeBinding, cursor)
 }
+
+// CatalogExact returns only an explicitly allowed managed native binding.
+// Non-owner callers never enumerate other native profiles or pagination cursors.
+func (h *Hub) CatalogExact(ctx context.Context, engine, scope, id string) (NativeEntry, error) {
+	a := h.adapters[engine]
+	c, ok := a.(agent.Catalog)
+	if !ok || scope != profileRef(engine) {
+		return NativeEntry{}, agent.ErrUnavailable
+	}
+	b, e := h.store.FindNativeBinding(ctx, engine, scope, id)
+	if e != nil {
+		return NativeEntry{}, e
+	}
+	out := NativeEntry{NativeSession: agent.NativeSession{NativeBinding: b.NativeBinding, Status: "offline"}, LabSessionID: b.SessionID, BindingID: b.ID, Managed: true}
+	n, e := c.Inspect(ctx, id, b.Cwd)
+	if e == nil && n.NativeBinding == b.NativeBinding {
+		out.NativeSession = n
+		out.DebugAvailable = true
+		out.ObserverAvailable = true
+	}
+	return out, nil
+}

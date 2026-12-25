@@ -237,9 +237,30 @@ func (s *Service) Catalog(ctx context.Context, p Principal, engine, scope, curso
 	if !ok {
 		return agenthub.NativePage{}, ErrForbidden
 	}
-	page, e := s.hub.Catalog(ctx, engine, scope, cursor)
-	if e != nil {
-		return page, e
+	page := agenthub.NativePage{Sessions: []agenthub.NativeEntry{}}
+	if p.Role == "owner" {
+		var e error
+		page, e = s.hub.Catalog(ctx, engine, scope, cursor)
+		if e != nil {
+			return page, e
+		}
+	} else {
+		// Do not enumerate unauthorized native entries, expose their cursor, or
+		// return their metadata. A scoped identity sees managed exact IDs only.
+		if cursor != "" {
+			return page, session.ErrInvalid
+		}
+		seen := map[string]bool{}
+		for _, allowed := range p.Scopes {
+			if allowed.Engine != engine || allowed.ProfileScopeID != scope || seen[allowed.NativeSessionID] {
+				continue
+			}
+			seen[allowed.NativeSessionID] = true
+			n, e := s.hub.CatalogExact(ctx, engine, scope, allowed.NativeSessionID)
+			if e == nil {
+				page.Sessions = append(page.Sessions, n)
+			}
+		}
 	}
 	filtered := []agenthub.NativeEntry{}
 	s.mu.Lock()

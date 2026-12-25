@@ -136,6 +136,8 @@ stream_max_retries = 0
             assert call(owner,'GET','/host')['hostId']==hid
             assert {n['nativeThreadId'] for n in call(owner,'GET','/agents/codex/sessions?scope=jjremote-codex')['sessions']} >= {a['nativeThreadId'],b['nativeThreadId']}
             assert {n['nativeThreadId'] for n in call(obs1,'GET','/agents/codex/sessions?scope=jjremote-codex')['sessions']}=={a['nativeThreadId']}
+            assert not call(obs1,'GET','/agents/codex/sessions?scope=jjremote-codex').get('nextCursor')
+            call(obs1,'GET','/agents/codex/sessions?scope=jjremote-codex&cursor=unknown',expected=400)
             connect(obs1,a,'debug',403);connect(foreign,a,'observer',403)
             call(obs1,'GET','/sessions',expected=401)
             # Two independent authenticated clients race for the same canonical native identity.

@@ -80,6 +80,12 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then gateway=bin/jjremote.exe; else gateway=bin/jjremote; fi
           python tests/native_codex_probe.py --codex "$JJREMOTE_CODEX_BIN" --gateway "$gateway" --web web/dist
+      - name: Actual native host catalog, fenced leases and observers
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then gateway=bin/jjremote.exe; else gateway=bin/jjremote; fi
+          python tests/host_session_probe.py --codex "$JJREMOTE_CODEX_BIN" --gateway "$gateway" --web web/dist
       - name: Fetch pinned native OpenCode CLI (isolated official npm artifact)
         shell: bash
         run: |
