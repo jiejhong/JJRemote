@@ -15,6 +15,7 @@ import (
 // logs database. Never list session IDs from this store or expose tool/other
 // records. A caller has already selected a scoped exact existing session.
 const codexDBCursorPrefix = "codex-db-v1:"
+const codexDBOlderPrefix = "codex-db-older-v1:"
 const codexProjectionOrder = "CASE WHEN updated_at_ordinal > rollout_ordinal THEN updated_at_ordinal ELSE rollout_ordinal END"
 
 type codexDBCursor struct {
@@ -65,11 +66,18 @@ func codexProjectionHistory(ctx context.Context, p Profile, id, cursor string) (
 		return out, agent.ErrIdentity
 	}
 	c := codexDBCursor{Thread: id, Scope: p.ID, Ordinal: -1}
-	if cursor != "" {
-		if !strings.HasPrefix(cursor, codexDBCursorPrefix) {
+	recent := cursor == "recent"
+	older := strings.HasPrefix(cursor, codexDBOlderPrefix)
+	descending := recent || older
+	if cursor != "" && !recent {
+		prefix := codexDBCursorPrefix
+		if older {
+			prefix = codexDBOlderPrefix
+		}
+		if !strings.HasPrefix(cursor, prefix) {
 			return out, agent.ErrIdentity
 		}
-		b, e := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(cursor, codexDBCursorPrefix))
+		b, e := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(cursor, prefix))
 		if e != nil || json.Unmarshal(b, &c) != nil || c.Thread != id || c.Scope != p.ID || c.Ordinal < -1 || len(c.Turn) > 128 || len(c.Item) > 128 {
 			return out, agent.ErrIdentity
 		}
@@ -82,14 +90,35 @@ func codexProjectionHistory(ctx context.Context, p Profile, id, cursor string) (
 	// Restrict by exact native thread, then only visible user/assistant items.
 	// The update ordinal allows a projected message to be refreshed without
 	// creating a new item ID. Never read unbounded JSON text from the database.
-	query := "SELECT ord,turn_id,item_id,item_type,CASE WHEN length(CAST(item_json AS BLOB))<=? THEN item_json ELSE NULL END FROM (SELECT " + codexProjectionOrder + " AS ord,turn_id,item_id,item_type,item_json FROM thread_items WHERE thread_id=? AND item_type IN ('userMessage','agentMessage')) WHERE (ord>? OR (ord=? AND (turn_id>? OR (turn_id=? AND item_id>?)))) ORDER BY ord,turn_id,item_id LIMIT ?"
-	rows, e := db.QueryContext(ctx, query, historyLineLimit, id, c.Ordinal, c.Ordinal, c.Turn, c.Turn, c.Item, historyPageItems)
+	query := "SELECT ord,turn_id,item_id,item_type,CASE WHEN length(CAST(item_json AS BLOB))<=? THEN item_json ELSE NULL END FROM (SELECT " + codexProjectionOrder + " AS ord,turn_id,item_id,item_type,item_json FROM thread_items WHERE thread_id=? AND item_type IN ('userMessage','agentMessage'))"
+	args := []any{historyLineLimit, id}
+	if !recent {
+		op := ">"
+		if older {
+			op = "<"
+		}
+		query += " WHERE (ord" + op + "? OR (ord=? AND (turn_id" + op + "? OR (turn_id=? AND item_id" + op + "?))))"
+		args = append(args, c.Ordinal, c.Ordinal, c.Turn, c.Turn, c.Item)
+	}
+	if descending {
+		query += " ORDER BY ord DESC,turn_id DESC,item_id DESC LIMIT ?"
+	} else {
+		query += " ORDER BY ord,turn_id,item_id LIMIT ?"
+	}
+	args = append(args, historyPageItems+1)
+	rows, e := db.QueryContext(ctx, query, args...)
 	if e != nil {
 		return out, agent.ErrUnsupported
 	}
 	defer rows.Close()
-	total := 0
+	total, count := 0, 0
+	more := false
+	newest := c
 	for rows.Next() {
+		if count == historyPageItems {
+			more = true
+			break
+		}
 		var ord int64
 		var turn, item, typ string
 		var raw sql.NullString
@@ -137,6 +166,7 @@ func codexProjectionHistory(ctx context.Context, p Profile, id, cursor string) (
 		if strings.TrimSpace(text) != "" {
 			text = safeHistoryText(text, 64<<10)
 			if len(out.Items) > 0 && total+len(text) > historyPageBytes {
+				more = true
 				break
 			}
 			total += len(text)
@@ -145,11 +175,30 @@ func codexProjectionHistory(ctx context.Context, p Profile, id, cursor string) (
 		c.Ordinal = ord
 		c.Turn = turn
 		c.Item = item
+		if count == 0 {
+			newest = c
+		}
+		count++
 	}
 	if rows.Err() != nil {
 		return out, agent.ErrUnavailable
 	}
-	b, _ := json.Marshal(c)
-	out.NextCursor = codexDBCursorPrefix + base64.RawURLEncoding.EncodeToString(b)
+	encode := func(x codexDBCursor, prefix string) string {
+		b, _ := json.Marshal(x)
+		return prefix + base64.RawURLEncoding.EncodeToString(b)
+	}
+	if descending {
+		for i, j := 0, len(out.Items)-1; i < j; i, j = i+1, j-1 {
+			out.Items[i], out.Items[j] = out.Items[j], out.Items[i]
+		}
+		if recent {
+			out.NextCursor = encode(newest, codexDBCursorPrefix)
+		}
+		if more && count > 0 {
+			out.OlderCursor = encode(c, codexDBOlderPrefix)
+		}
+	} else {
+		out.NextCursor = encode(c, codexDBCursorPrefix)
+	}
 	return out, nil
 }
