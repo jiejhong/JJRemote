@@ -45,8 +45,9 @@ type Item struct {
 	Text     string `json:"text,omitempty"`
 }
 type HistoryPage struct {
-	Items      []Item `json:"items"`
-	NextCursor string `json:"nextCursor,omitempty"`
+	Items       []Item `json:"items"`
+	NextCursor  string `json:"nextCursor,omitempty"`
+	OlderCursor string `json:"olderCursor,omitempty"`
 }
 type Turn struct {
 	ID     string
