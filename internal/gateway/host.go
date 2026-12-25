@@ -157,7 +157,7 @@ func (g *Gateway) connectionHistory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, e := g.agents.History(r.Context(), c.Binding.SessionID, c.Binding.ID, r.URL.Query().Get("cursor"))
+	p, e := g.agents.ObserveHistory(r.Context(), c.Binding, r.URL.Query().Get("cursor"))
 	if e != nil {
 		hostError(w, e)
 		return

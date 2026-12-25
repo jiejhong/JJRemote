@@ -83,3 +83,7 @@ func (a *Adapter) Discover(ctx context.Context, cwds []string, cursor string) (a
 	}
 	return out, nil
 }
+
+func (a *Adapter) ObserveHistory(ctx context.Context, b agent.NativeBinding, cursor string) (agent.HistoryPage, error) {
+	return a.History(ctx, b, cursor, "")
+}

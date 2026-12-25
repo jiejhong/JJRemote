@@ -95,7 +95,8 @@ stream_max_retries = 0
    await expect(page.getByTestId('native-thread')).toBeVisible({timeout:40000});
    return (await page.getByTestId('native-thread').textContent())!;
   };
-  const send=async(text:string,partial=false)=>{
+  const ensureDebug=async()=>{if(await page.getByTestId("native-mode").textContent()!=="debug"){await page.getByRole("button",{name:"申请调试"}).click();await expect(page.getByTestId("native-mode")).toHaveText("debug")}};
+  const send=async(text:string,partial=false)=>{await ensureDebug();
    await page.getByLabel('原生输入').fill(text);
    await page.getByRole('button',{name:'发送原生消息'}).click();
    if(partial)await expect(page.getByTestId('native-output').last()).toHaveText(text,{timeout:15000});
@@ -126,7 +127,7 @@ stream_max_retries = 0
   await start(port);
   await expect(page.getByText('已同步',{exact:true})).toBeVisible({timeout:10000});
   await page.getByRole('button',{name:/Claude Code A/}).click();
-  await expect(page.getByTestId('native-thread')).toHaveText(a);
+  await expect(page.getByTestId('native-thread')).toHaveText(a);await ensureDebug();
   await page.getByRole('button',{name:'恢复原线程'}).click();
   await send('JJ-BROWSER-ALPHA2');
   await page.getByRole('button',{name:'读取原生历史'}).click();

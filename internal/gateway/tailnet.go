@@ -1,11 +1,14 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"net"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var dnsRE = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
@@ -40,7 +43,18 @@ func ValidateTailnetAddr(addr, hostHeader string, tls bool) error {
 	}
 	for _, a := range addrs {
 		if x, _, e := net.ParseCIDR(a.String()); e == nil && x.Equal(ip) {
-			return nil
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			out, e := exec.CommandContext(ctx, "tailscale", "ip").Output()
+			if e != nil {
+				return errors.New("cannot verify assigned Tailscale IP via local CLI")
+			}
+			for _, line := range strings.Fields(string(out)) {
+				if q := net.ParseIP(line); q != nil && q.Equal(ip) {
+					return nil
+				}
+			}
+			return errors.New("address not reported by Tailscale CLI")
 		}
 	}
 	return errors.New("Tailnet listener IP not assigned locally")

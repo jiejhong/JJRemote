@@ -51,7 +51,12 @@ func (g *Gateway) agentHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cursor := r.URL.Query().Get("cursor")
-	v, e := g.agents.History(r.Context(), r.PathValue("sid"), r.PathValue("bid"), cursor)
+	b, e := g.store.Agent(r.Context(), r.PathValue("sid"), r.PathValue("bid"))
+	if e != nil {
+		agentError(w, e)
+		return
+	}
+	v, e := g.agents.ObserveHistory(r.Context(), b, cursor)
 	if e != nil {
 		agentError(w, e)
 		return

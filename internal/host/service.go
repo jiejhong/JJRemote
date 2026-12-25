@@ -117,7 +117,8 @@ func HostID(root string) (string, error) {
 	if e := privateFile(path); e == nil {
 		b, e := os.ReadFile(path)
 		s := strings.TrimSpace(string(b))
-		if e != nil || len(s) != 64 || !idRE.MatchString(s) {
+		decoded, decodeErr := hex.DecodeString(s)
+		if e != nil || decodeErr != nil || len(decoded) != 32 {
 			return "", ErrForbidden
 		}
 		return s, nil

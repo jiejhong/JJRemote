@@ -19,4 +19,5 @@ type Catalog interface {
 	Discover(context.Context, []string, string) (CatalogPage, error)
 	Inspect(context.Context, string, string) (NativeSession, error)
 	Version() string
+	ObserveHistory(context.Context, NativeBinding, string) (HistoryPage, error)
 }

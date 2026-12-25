@@ -63,8 +63,10 @@ def main():
     p=None
     with RetryDirectory(prefix='jjremote-native-') as tmp:
         data=pathlib.Path(tmp).resolve();profile=data/'claude-profile'
+        leases={};bindings={}
         def start(port=0):
             nonlocal p
+            leases.clear()
             p=subprocess.Popen([args.gateway,'-addr','127.0.0.1:'+str(port),'-data',str(data),'-web',args.web,'-claude-bin',args.claude,'-claude-provider',f'http://127.0.0.1:{provider.server_port}','-claude-model','claude-sonnet-4-6'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf8',errors='replace')
             line=p.stdout.readline();m=re.search(r'http://127\.0\.0\.1:(\d+)',line)
             if not m:
@@ -81,6 +83,17 @@ def main():
         port=start();token=(data/'owner-token').read_text().strip()
         def call(method,path,body=None,code=200,auth=True):
             h={'Authorization':'Bearer '+token} if auth else {}
+            m=re.fullmatch(r'/sessions/([^/]+)/agents/([^/]+)/(messages|resume|interrupt)',path)
+            if m and method=='POST' and auth and m.group(2) in bindings and bindings[m.group(2)]['sessionId']==m.group(1):
+                b=bindings[m.group(2)];cid=b['id']
+                if cid not in leases:
+                    host=call('GET','/host')
+                    c=call('POST','/session-connections',{'hostId':host['hostId'],'engine':b['engine'],'profileScopeId':b['profileRef'],'nativeSessionId':b['nativeThreadId'],'labSessionId':b['sessionId'],'mode':'debug','clientConnectionId':str(uuid.uuid4())},201)['connection']
+                    leases[cid]=c
+                c=leases[cid]
+                call('POST','/session-connections/'+c['connectionId']+'/heartbeat',{'leaseId':c['leaseId'],'fence':c['fence']},204)
+                h.update({'X-JJRemote-Connection':c['connectionId'],'X-JJRemote-Lease':c['leaseId'],'X-JJRemote-Fence':str(c['fence'])})
+
             data=json.dumps(body).encode() if body is not None else None
             if data is not None:h['Content-Type']='application/json'
             request=urllib.request.Request(f'http://127.0.0.1:{port}/api/v1'+path,data=data,headers=h,method=method)
@@ -92,7 +105,8 @@ def main():
             assert actual==code,(method,path,actual,result,code)
             return result
         def binding(sid,mode='create',nid=''):
-            return call('POST',f'/sessions/{sid}/agents',{'engine':'claude','mode':mode,'nativeThreadId':nid,'label':'Claude Code native fixture'},201)
+            b=call('POST',f'/sessions/{sid}/agents',{'engine':'claude','mode':mode,'nativeThreadId':nid,'label':'Claude Code native fixture'},201)
+            bindings[b['id']]=b;return b
         def status(sid,bid,rid):
             snap=call('GET',f'/sessions/{sid}/snapshot')
             return next((r for a in snap['agents'] if a['id']==bid for r in a['requests'] if r['id']==rid),None)
@@ -127,6 +141,9 @@ def main():
             ra=send(sa,a['id'],'JJ-NATIVE-ALPHA1');rb=send(sb,b['id'],'JJ-NATIVE-BETA1')
             x=wait(sa,a['id'],ra,'JJ-NATIVE-ALPHA1');y=wait(sb,b['id'],rb,'JJ-NATIVE-BETA1')
             assert x['nativeTurnId']!=y['nativeTurnId']
+            cat=call('GET','/agents/'+a['engine']+'/sessions?scope='+a['profileRef'])
+            ids={n['nativeThreadId'] for n in cat['sessions']}
+            assert {a['nativeThreadId'],b['nativeThreadId']} <= ids,cat
             hist=call('GET',f'/sessions/{sa}/agents/{a["id"]}/history')['items']
             assert any(i.get('clientId')==ra and i.get('text')=='JJ-NATIVE-ALPHA1' for i in hist)
             assert not any('BETA1' in i.get('text','') for i in hist)

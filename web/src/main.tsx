@@ -1,19 +1,21 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {APIError,WorkbenchAPI} from './sdk/api';
-import type {LabSession,Manifest,PanelInstance,Snapshot,DeviceTarget} from './sdk/types';
+import type {LabSession,Manifest,PanelInstance,Snapshot,DeviceTarget,HostInfo} from './sdk/types';
 import {registration} from './plugins/registry';
+import {HostBrowser} from './plugins/HostBrowser';
 import {movePanel} from './shell/layout.mjs';
 import {acceptSnapshot,applyPage} from './shell/reconcile.mjs';
 import './styles.css';
 
 const labelError=(e:unknown)=>e instanceof APIError
-  ? ({unauthorized:'令牌无效，请重新登录。',invalid_input:'输入无效。',state_conflict:'状态已变化，已尝试刷新，请重试。',unsupported:'当前插件不支持此操作。',not_found:'会话或面板不存在。',native_thread_busy:'原生线程忙，请等待。',native_thread_not_available:'原生线程不存在、身份或工作区不匹配。',native_outcome_uncertain:'原生结果未确认；请恢复原线程，不要重复发送。',native_agent_unavailable:'专用 Agent runtime 不可用。',native_protocol_unsupported:'当前 Agent 版本未验证。'}[e.code]??'请求失败（'+e.status+'）')
+  ? ({unauthorized:'令牌无效，请重新登录。',invalid_input:'输入无效。',state_conflict:'状态已变化，已尝试刷新，请重试。',unsupported:'当前插件不支持此操作。',not_found:'会话或面板不存在。',native_thread_busy:'原生线程忙，请等待。',native_thread_not_available:'原生线程不存在、身份或工作区不匹配。',native_outcome_uncertain:'原生结果未确认；请恢复原线程，不要重复发送。',host_identity_changed:'主机身份与已绑定 Host ID 不一致，拒绝连接。',native_debug_lease:'原生调试席已占用或租约过期，请重新申请。',native_agent_unavailable:'专用 Agent runtime 不可用。',native_protocol_unsupported:'当前 Agent 版本未验证。'}[e.code]??'请求失败（'+e.status+'）')
   : '连接失败，确认本地 Gateway 正在运行。';
 
 function App(){
   const [api,setAPI]=useState<WorkbenchAPI|null>(null);
   const [token,setToken]=useState('');
+ const [hostInfo,setHostInfo]=useState<HostInfo|null>(null);const [hostView,setHostView]=useState(false);
   const [sessions,setSessions]=useState<LabSession[]>([]);
   const [plugins,setPlugins]=useState<Manifest[]>([]);
   const [selected,setSelected]=useState('');
@@ -46,21 +48,23 @@ function App(){
   };
   const disconnected=useCallback(()=>{
     selectedRef.current='';cacheRef.current.clear();snapRef.current=null;setSnap(null);setSelected('');
-    setAPI(null);setSessions([]);setPlugins([]);setEngines([]);setDeviceTargets([]);setToken('');setStatus('等待登录');
+    setAPI(null);setHostInfo(null);setHostView(false);setSessions([]);setPlugins([]);setEngines([]);setDeviceTargets([]);setToken('');setStatus('等待登录');
   },[]);
   async function login(e:React.FormEvent){
     e.preventDefault();if(busyRef.current||!token.trim())return;
     busyRef.current=true;setBusy(true);setError('');
     const client=new WorkbenchAPI(token.trim());
     try{
-      const [list,manifest,availableEngines,targets]=await Promise.all([client.sessions(),client.plugins(),client.engines(),client.deviceTargets()]);setDeviceTargets(targets);setEngines(availableEngines);setEngine(availableEngines[0]||"codex");
+      const host=await client.hostInfo();const pin=new URLSearchParams(location.hash.slice(1)).get("hostId");if(pin&&pin!==host.hostId)throw new APIError(409,"host_identity_changed");setHostInfo(host);
+ if(host.principal.role!=="owner"){setAPI(client);setToken("");setHostView(true);setStatus("已连接");return}
+ const [list,manifest,availableEngines,targets]=await Promise.all([client.sessions(),client.plugins(),client.engines(),client.deviceTargets()]);setDeviceTargets(targets);setEngines(availableEngines);setEngine(availableEngines[0]||"codex");
       setSessions(list);setPlugins(manifest);setPluginID(manifest.find(m=>registration(m))?.id??'');setPanelConfig({});setAPI(client);setToken('');setStatus('已连接');
       let previous='';try{previous=localStorage.getItem('jjremote.selected')||''}catch{/* no storage */}
       select(list.some(x=>x.id===previous)?previous:list[0]?.id??'');
     }catch(e){setError(labelError(e))}finally{busyRef.current=false;setBusy(false)}
   }
   useEffect(()=>{
-    if(!api||!selected)return;
+    if(!api||!selected||hostView)return;
     const id=selected,ctrl=new AbortController();let timer:number|undefined,socket:WebSocket|undefined,connecting=false,ready=false,retryAt=0,delay=1000,lastMessage=0;
     const live=()=>!ctrl.signal.aborted&&selectedRef.current===id;
     const replace=async()=>{const fresh=await api.snapshot(id,ctrl.signal);if(live())apply(id,fresh)};
@@ -104,7 +108,7 @@ function App(){
     };
     const offline=()=>{if(live()){fail();setStatus("重连中")}};window.addEventListener("offline",offline);
  void poll();return()=>{ctrl.abort();socket?.close();window.removeEventListener("offline",offline);if(timer!==undefined)clearTimeout(timer)};
-  },[api,selected,apply,disconnected]);
+  },[api,selected,apply,disconnected,hostView]);
   const mutate=async(action:()=>Promise<unknown>,id=selectedRef.current)=>{
     if(!api||!id||busyRef.current)return;
     busyRef.current=true;setBusy(true);setError('');
@@ -156,14 +160,14 @@ function App(){
   return <div className="app">
     <header className="topbar">
       <div className="brand"><span className="brandmark">JJ</span><div><h1>JJRemote</h1><p>研发工作台 / Workbench</p></div></div>
-      <div className="topright"><span className="pill">PR2 · 本地工作台</span><span className={'connection '+(status==='重连中'?'offline':'')}><i/>{status}</span>{api&&<button onClick={disconnected}>退出</button>}</div>
+      <div className="topright"><span className="pill">PR2 · 本地工作台</span><span className={'connection '+(status==='重连中'?'offline':'')}><i/>{status}</span>{api&&hostInfo?.principal.role==="owner"&&<button onClick={()=>setHostView(v=>!v)}>{hostView?"返回工作台":"主机 / 原生会话"}</button>}{api&&<button onClick={disconnected}>退出</button>}</div>
     </header>
     {!api?<main className="login"><section className="login-card">
       <div className="eyebrow">LOCAL WORKBENCH</div><h2>进入研发工作台</h2><p>使用本地 Gateway 创建的 owner-token 登录。应用默认监听 loopback。仅启用的本地插件及专用原生 Agent 可用。</p>
       <form onSubmit={login}><label>Owner token<input type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} required placeholder="粘贴本机令牌"/></label><button className="primary" disabled={busy||!token.trim()} type="submit">连接工作台</button></form>
       {error&&<div role="alert" className="error">{error}</div>}
       <small>令牌仅保留在当前页面内存中，刷新后需要再次登录。</small>
-    </section></main>:<div className="body">
+    </section></main>:hostView&&hostInfo?<HostBrowser api={api!} info={hostInfo}/>:<div className="body">
       <aside className="sidebar">
         <h2>研发 Session</h2><form onSubmit={createSession} className="create"><input aria-label="新 Session 名称" placeholder="新 Session 名称" maxLength={120} value={newTitle} onChange={e=>setNewTitle(e.target.value)}/><button className="primary" type="submit" disabled={busy||!newTitle.trim()}>＋</button></form>
         <nav aria-label="Session 列表">{sessions.map(s=><button className={'session-link '+(selected===s.id?'selected':'')} key={s.id} disabled={busy} onClick={()=>select(s.id)}><span className="session-dot"/><span>{s.title}</span><small>{s.id.slice(0,6)}</small></button>)}</nav>

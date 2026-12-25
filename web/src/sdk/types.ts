@@ -31,6 +31,10 @@ export interface AgentRequest {
 export interface NativeHistoryItem { id:string; turnId:string; type:string; clientId?:string; text?:string }
 export interface NativeHistoryPage { items:NativeHistoryItem[]; nextCursor?:string }
 export interface AgentPanelSDK {
+ getBindingConnection(id:string):NativeConnection|undefined;
+ connectBinding(binding:AgentBinding,mode:"debug"|"observer"):Promise<NativeConnectResult>;
+ releaseNative(c:NativeConnection):Promise<void>;
+ heartbeatNative(c:NativeConnection):Promise<void>;
   send(sid:string,bid:string,requestId:string,text:string):Promise<AgentRequest>;
   requestStatus(sid:string,bid:string,requestId:string):Promise<AgentRequest>;
   resume(sid:string,bid:string):Promise<void>;
@@ -51,3 +55,11 @@ export interface DevicePanelSDK{
  deviceLogs(sid:string,pid:string,after:number):Promise<DeviceLogPage>;
  deviceReceipt(sid:string,pid:string,rid:string):Promise<DeviceReceipt>;
 }
+
+export interface NativeScope{engine:string;profileScopeId:string;nativeSessionId:string}
+export interface HostInfo{hostId:string;name:string;protocolVersion:number;principal:{id:string;role:string};capabilities:string[]}
+export interface EngineInfo{engine:string;version:string;profileScopeId:string;status:string;capabilities:string[]}
+export interface NativeEntry{engine:string;profileRef:string;nativeThreadId:string;cwd:string;cliVersion:string;title:string;updatedAt:number;status:string;materialized:boolean;labSessionId:string;bindingId?:string;managed:boolean;debugAvailable:boolean;observerAvailable:boolean}
+export interface NativePage{sessions:NativeEntry[];nextCursor?:string}
+export interface NativeConnection{connectionId:string;clientConnectionId:string;hostId:string;scope:NativeScope;userId:string;mode:'debug'|'observer';leaseId?:string;fence:number;expiresInSeconds:number;binding:AgentBinding}
+export interface NativeConnectResult{connection:NativeConnection;snapshot:Snapshot;watermark:number}

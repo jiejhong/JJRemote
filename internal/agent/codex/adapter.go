@@ -332,6 +332,24 @@ func (a *Adapter) History(ctx context.Context, b agent.NativeBinding, cursor, tu
 	if e != nil {
 		return agent.HistoryPage{}, e
 	}
+	return a.historyRPC(ctx, r, b, cursor, turnID)
+}
+func (a *Adapter) ObserveHistory(ctx context.Context, b agent.NativeBinding, cursor string) (agent.HistoryPage, error) {
+	n, e := a.Inspect(ctx, b.ThreadID, b.Cwd)
+	if e != nil || n.NativeBinding != b {
+		return agent.HistoryPage{}, agent.ErrIdentity
+	}
+	if !n.Materialized {
+		return agent.HistoryPage{Items: []agent.Item{}}, nil
+	}
+	r, e := a.get(ctx)
+	if e != nil {
+		return agent.HistoryPage{}, e
+	}
+	return a.historyRPC(ctx, r, b, cursor, "")
+}
+func (a *Adapter) historyRPC(ctx context.Context, r *rpc, b agent.NativeBinding, cursor, turnID string) (agent.HistoryPage, error) {
+	var e error
 	if len(cursor) > 2048 {
 		return agent.HistoryPage{}, agent.ErrIdentity
 	}

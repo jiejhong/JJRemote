@@ -13,3 +13,11 @@ button:focus-visible,input:focus-visible{outline:2px solid #72dbca;outline-offse
 .device-line small{display:block;color:#8b9fb1;font-size:10px;overflow-wrap:anywhere}
 .device-line pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0;font:inherit}
 .device-line.tx pre{color:#72d5b2}.device-line.error pre{color:#ff9e94}.device-line.intent pre{font-size:11px;color:#a9adbb}
+.host-browser{display:grid;gap:16px;padding:18px;max-width:1300px;margin:auto}
+.host-card{background:#131e2c;border:1px solid #2a3c52;border-radius:12px;padding:16px}
+.host-card h2{font-size:17px;margin:0 0 12px}
+.host-identity,.host-list{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.host-identity code{overflow-wrap:anywhere}
+.host-sessions{display:grid;gap:10px;margin-top:12px}
+.host-sessions article{display:flex;flex-direction:column;gap:6px;border:1px solid #304155;padding:10px;border-radius:8px;overflow-wrap:anywhere}
+.host-sessions button{margin-right:8px}

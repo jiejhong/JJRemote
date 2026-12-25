@@ -156,3 +156,12 @@ func (h *Hub) ResolveNative(ctx context.Context, engine, scope, id, sid, mode st
 	}
 	return h.Bind(ctx, sid, "attach", id, "", engine)
 }
+
+func (h *Hub) ObserveHistory(ctx context.Context, b agent.Binding, cursor string) (agent.HistoryPage, error) {
+	a := h.adapters[b.Engine]
+	c, ok := a.(agent.Catalog)
+	if !ok {
+		return agent.HistoryPage{}, agent.ErrUnsupported
+	}
+	return c.ObserveHistory(ctx, b.NativeBinding, cursor)
+}
