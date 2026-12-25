@@ -32,6 +32,7 @@ export interface NativeHistoryItem { id:string; turnId:string; type:string; clie
 export interface NativeHistoryPage { items:NativeHistoryItem[]; nextCursor?:string }
 export interface AgentPanelSDK {
  getBindingConnection(id:string):NativeConnection|undefined;
+ subscribeBindingConnection(id:string,listener:(value:NativeConnection|undefined)=>void):()=>void;
  connectBinding(binding:AgentBinding,mode:"debug"|"observer"):Promise<NativeConnectResult>;
  releaseNative(c:NativeConnection):Promise<void>;
  heartbeatNative(c:NativeConnection):Promise<void>;

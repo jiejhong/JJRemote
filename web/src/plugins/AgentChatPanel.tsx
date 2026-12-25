@@ -9,12 +9,14 @@ export function AgentChatPanel({panel,binding,agentApi,busy,onInvoke}:PanelProps
  const [text,setText]=useState('');
  const [connection,setConnection]=useState<NativeConnection|undefined>(()=>binding&&agentApi?.getBindingConnection(binding.id));
  const connRef=useRef(connection);const [leaseNotice,setLeaseNotice]=useState('');
- const lose=()=>{connRef.current=undefined;setConnection(undefined)};
  useEffect(()=>{
   if(!binding||!agentApi)return;
-  const current=agentApi.getBindingConnection(binding.id);connRef.current=current;setConnection(current);
-  const timer=window.setInterval(()=>{const c=connRef.current;if(c)void agentApi.heartbeatNative(c).catch(()=>{lose();setLeaseNotice('连接已过期；重新明确选择旁观或调试，不自动重发')})},5000);
-  return()=>{clearInterval(timer);const c=connRef.current;connRef.current=undefined;if(c)void agentApi.releaseNative(c).catch(()=>{})};
+  let alive=true;
+  const unsubscribe=agentApi.subscribeBindingConnection(binding.id,current=>{connRef.current=current;setConnection(current);if(current)setLeaseNotice('')});
+  const timer=window.setInterval(()=>{const c=connRef.current;if(c)void agentApi.heartbeatNative(c).catch(()=>{
+    if(alive&&!agentApi.getBindingConnection(binding.id))setLeaseNotice('连接已过期，请明确选择旁观或调试；不自动重发')
+  })},5000);
+  return()=>{alive=false;unsubscribe();clearInterval(timer);const c=connRef.current;connRef.current=undefined;if(c)void agentApi.releaseNative(c).catch(()=>{})};
  },[binding?.id,agentApi]);
 
  const pending=useRef<{requestId:string,text:string}|null>(null);
@@ -49,8 +51,8 @@ export function AgentChatPanel({panel,binding,agentApi,busy,onInvoke}:PanelProps
   try{localStorage.setItem(key,rid)}catch{}
   void onInvoke(async()=>{await agentApi.send(binding.sessionId,binding.id,request.requestId,request.text);clearPending();setText('')});
  };
- const acquire=(mode:"debug"|"observer")=>void onInvoke(async()=>{const r=await agentApi.connectBinding(binding,mode);connRef.current=r.connection;setConnection(r.connection);setLeaseNotice("")});
- const release=()=>void onInvoke(async()=>{const c=connRef.current;if(c){await agentApi.releaseNative(c);lose()}});
+ const acquire=(mode:"debug"|"observer")=>void onInvoke(async()=>{await agentApi.connectBinding(binding,mode);setLeaseNotice("")});
+ const release=()=>void onInvoke(async()=>{const c=connRef.current;if(c)await agentApi.releaseNative(c)});
  const checkPending=()=>{if(!pendingID)return;void onInvoke(async()=>{try{await agentApi.requestStatus(binding.sessionId,binding.id,pendingID);clearPending()}catch(e){if(e instanceof APIError&&e.status===404){setPendingChecked(true);return}throw e}})};
  const read=async(older=false)=>{
   setHistoryError('');

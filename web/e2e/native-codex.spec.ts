@@ -92,8 +92,16 @@ stream_max_retries = 0
    await page.getByLabel('新 Session 名称').fill(title);await page.locator('.create button').click();
    await expect(page.getByRole('heading',{name:title})).toBeVisible();
    await page.getByLabel('选择插件').selectOption('agent.chat');
-   await page.getByRole('button',{name:'绑定 Codex 原生面板'}).click();
-   await expect(page.getByTestId('native-thread')).toBeVisible({timeout:20000});
+   let release!:()=>void;const held=new Promise<void>(r=>release=r);let intercepted=false;
+   await page.route('**/session-connections',async route=>{if(!intercepted&&route.request().method()==='POST'){intercepted=true;const response=await route.fetch();await held;await route.fulfill({response})}else await route.continue()});
+   try{
+    await page.getByRole('button',{name:'绑定 Codex 原生面板'}).click();
+    await expect(page.getByTestId('native-thread')).toBeVisible({timeout:20000});
+    await expect.poll(()=>intercepted).toBeTruthy();
+    await expect(page.getByTestId('native-mode')).not.toHaveText('debug');
+   }finally{release()}
+   await expect(page.getByTestId('native-mode')).toHaveText('debug',{timeout:20000});
+   await page.unroute('**/session-connections');
    return (await page.getByTestId('native-thread').textContent())!;
   };
   const ensureDebug=async()=>{if(await page.getByTestId("native-mode").textContent()!=="debug"){await page.getByRole("button",{name:"申请调试"}).click();await expect(page.getByTestId("native-mode")).toHaveText("debug")}};

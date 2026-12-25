@@ -16,3 +16,5 @@ Local tests:
 - Added macOS to Workbench CI (Go race, pinned native CLI API, browser suites) alongside Windows/Linux. Inspect both exact final head and all three job results before merging.
 
 No Tailnet listener, shared network, ACL, firewall, routes or hosts modified. Cross-host route verification remains out of scope until an isolated test is authorized. No production deployment.
+
+CI follow-up: macOS browser run exposed a binding-projection vs connect-response ordering race in the PR7 workbench: a native panel rendered before its debug lease entered the SDK map, and never received the subsequent connection update. The SDK now publishes scoped binding connection changes and the panel subscribes, including expiry and release; an old heartbeat failure cannot clear a new lease. Browser regression intentionally holds the real connect response until the projected panel appears, then requires the debug mode to become available without an extra click before continuing the existing WSS gap test.
