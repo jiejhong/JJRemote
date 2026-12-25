@@ -16,6 +16,9 @@ type EngineInfo struct {
 	ProfileScopeID string   `json:"profileScopeId"`
 	Status         string   `json:"status"`
 	Capabilities   []string `json:"capabilities"`
+	Label          string   `json:"label,omitempty"`
+	CatalogOnly    bool     `json:"catalogOnly,omitempty"`
+	Count          *int     `json:"count,omitempty"`
 }
 type NativeEntry struct {
 	agent.NativeSession
@@ -24,10 +27,13 @@ type NativeEntry struct {
 	Managed           bool   `json:"managed"`
 	DebugAvailable    bool   `json:"debugAvailable"`
 	ObserverAvailable bool   `json:"observerAvailable"`
+	CatalogOnly       bool   `json:"catalogOnly,omitempty"`
+	Source            string `json:"source,omitempty"`
 }
 type NativePage struct {
 	Sessions   []NativeEntry `json:"sessions"`
 	NextCursor string        `json:"nextCursor,omitempty"`
+	Total      *int          `json:"total,omitempty"`
 }
 
 func (h *Hub) EngineInfo() []EngineInfo {

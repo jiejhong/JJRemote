@@ -23,6 +23,7 @@ import (
 	"github.com/jiejhong/JJRemote/internal/agent/opencode"
 	"github.com/jiejhong/JJRemote/internal/agenthub"
 	"github.com/jiejhong/JJRemote/internal/device"
+	"github.com/jiejhong/JJRemote/internal/discovery"
 	"github.com/jiejhong/JJRemote/internal/gateway"
 	"github.com/jiejhong/JJRemote/internal/host"
 	"github.com/jiejhong/JJRemote/internal/plugin"
@@ -36,6 +37,7 @@ func main() {
 	}
 }
 func run() error {
+	var discoveryConfig string
 	var addr, data, web, codexBin, ocBin, ocProvider, ocModel, claudeBin, claudeProvider, claudeModel, tlsCert, tlsKey, deviceConfig, hostUsers, hostName, tsHost, n2nHost, n2nInterface, n2nCIDR string
 	flag.StringVar(&addr, "addr", "127.0.0.1:8314", "literal listener IP:port (loopback default; explicit overlay flags for remote)")
 	flag.StringVar(&data, "data", ".jjremote", "private data directory")
@@ -57,6 +59,7 @@ func run() error {
 	flag.StringVar(&n2nInterface, "n2n-interface", "", "exact existing N2N overlay interface name")
 	flag.StringVar(&n2nCIDR, "n2n-cidr", "", "explicit existing N2N IPv4 overlay network /24 to /30")
 	devTSHTTP := flag.Bool("dev-ts-http", false, "development only: direct literal Tailscale IP HTTP, no TLS or proxy")
+	flag.StringVar(&discoveryConfig, "existing-profile-config", "", "absolute private opt-in read-only native metadata profile configuration")
 	flag.Parse()
 	if (tlsCert == "") != (tlsKey == "") {
 		return errors.New("both TLS flags required")
@@ -195,7 +198,11 @@ func run() error {
 	if hostName == "" {
 		hostName, _ = os.Hostname()
 	}
-	hostService, e := host.New(store, hub, hostID, hostName, token, hostUsers)
+	existing, e := discovery.Load(discoveryConfig)
+	if e != nil {
+		return e
+	}
+	hostService, e := host.NewWithDiscovery(store, hub, hostID, hostName, token, hostUsers, existing)
 	if e != nil {
 		return e
 	}

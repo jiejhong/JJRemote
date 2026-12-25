@@ -155,3 +155,7 @@ Tailscale 优先；已有 N2N 的用户可显式选择 N2N。详见 [N2N 静态�
       -ts-host "$TS_IP:8314" -dev-ts-http -data "$DATA"
 
 访问 `http://<TS_IP>:8314`，确认页面标注调试 HTTP，再在自己的本机读取 data/owner-token 登录，勿共享或发送 token。默认不加载个人 CLI/profile，也不会自动连接实际硬件。调试结束 Ctrl+C；不要设置自启。Windows 使用相同参数，例如 `$ip=(tailscale ip -4).Trim()` 和 `.\bin\jjremote.exe -addr "${ip}:8314" -ts-host "${ip}:8314" -dev-ts-http -data "$env:LOCALAPPDATA\JJRemote"`。N2N 一律保留 TLS，见 PR9；此开发例外不适用于 N2N 或生产。
+
+### 已有 Agent Session 目录（主动授权）
+
+在 Host / 原生 Session 中，可通过 `-existing-profile-config` 显式配置已有 Codex、OpenCode 或 Claude Code 的真实 profile 根目录。按 Agent / profile、项目分组与更新时间浏览，显示精确可见数量、筛选加载页、展开详情复制原生 ID。默认不扫描用户目录，不修改已有会话，也不读取会话正文。外部会话标为「仅目录/未接入」，尚不能直接读取其中的历史、旁观实时内容或接管调试；已有的专用纳管 Session 保留正常单写/多人旁观流程。配置格式、只读数据源及限制见 [已有 Session 目录验证说明](docs/verification/pr11-existing-session-discovery.md)。

@@ -123,18 +123,18 @@ stream_max_retries = 0
    for(const p of [page,o1,o2]){
     await expect(p.getByTestId('host-id')).toHaveText(host);
     await p.locator('.host-card .native-actions button').filter({hasText:/codex/}).click();
-    await expect(p.getByTestId('native-entry').filter({hasText:a.nativeThreadId})).toBeVisible();
+    await expect(p.locator('[data-testid="native-entry"][data-native-id="'+a.nativeThreadId+'"]')).toBeVisible();
    }
-   await expect(page.getByTestId('native-entry').filter({hasText:b.nativeThreadId})).toBeVisible();
+   await expect(page.locator('[data-testid="native-entry"][data-native-id="'+b.nativeThreadId+'"]')).toBeVisible();
    for(const p of [o1,o2]){
-    await expect(p.getByTestId('native-entry').filter({hasText:b.nativeThreadId})).toHaveCount(0);
-    const row=p.getByTestId('native-entry').filter({hasText:a.nativeThreadId});
+    await expect(p.locator('[data-testid="native-entry"][data-native-id="'+b.nativeThreadId+'"]')).toHaveCount(0);
+    const row=p.locator('[data-testid="native-entry"][data-native-id="'+a.nativeThreadId+'"]');
     await expect(row.getByRole('button').first()).toBeDisabled();
-    await row.getByRole('button').last().click();
+    await row.getByRole('button',{name:'旁观连接'}).click();
     await expect(p.getByTestId('host-session-mode')).toHaveText('observer');
     await expect(p.getByLabel('Host native input')).toHaveCount(0);
    }
-   await page.getByTestId('native-entry').filter({hasText:a.nativeThreadId}).getByRole('button').first().click();
+   await page.locator('[data-testid="native-entry"][data-native-id="'+a.nativeThreadId+'"]').getByRole('button').first().click();
    await expect(page.getByTestId('host-session-mode')).toHaveText('debug');
    await page.getByLabel('Host native input').fill('JJ-BROWSER-HOST-ROUND');
    await page.locator('.native-composer button[type=submit]').click();
