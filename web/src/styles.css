@@ -601,3 +601,24 @@ label input { margin: 8px 0 12px; }
  .host-session-heading p{display:none}
  .observation-status{padding:4px 10px 0}
 }
+
+/* iPhone Safari zooms into focused controls smaller than 16 CSS px. Preserve
+   pinch zoom and responsive viewport; fix the triggering control size instead. */
+@media(max-width:760px){
+ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+ body{min-width:0}
+ .app{width:100%;max-width:100%}
+ .app input,.app textarea,.app select{font-size:16px;max-width:100%}
+ .app .theme-switch select{font-size:16px;min-width:0}
+ .app .create input,.app .add select,.app .native-filter input,.app .native-composer textarea{font-size:16px;min-width:0}
+ .sidebar,.sidebar nav,.login,.login-card,.create{min-width:0;max-width:100%}
+ .sidebar .session-link span:nth-child(2){min-width:0}
+ .app .login-card input,.app .create input{min-height:44px}
+ .app .topright{min-width:0}
+ .app .topbar .brand{min-width:0}
+ .app .topbar .brand h1{white-space:nowrap}
+ .app .topright .theme-switch{flex:0 1 auto}
+}
+.conversation-transcript{scroll-behavior:auto}
+.history-earlier{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;padding:6px 0 12px}.history-earlier button{min-height:40px}.read-only-footer{display:flex;align-items:center;justify-content:space-between;gap:8px}.jump-latest{min-height:36px;white-space:nowrap}
+@media(max-width:680px){.history-earlier button,.jump-latest{min-height:44px}}

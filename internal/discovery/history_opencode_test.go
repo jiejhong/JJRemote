@@ -235,3 +235,46 @@ func TestOpenCodeHistoryActualNativeFixture(t *testing.T) {
 		t.Fatal("native v2 catalog exact ID not found")
 	}
 }
+
+func TestOpenCodeRecentWindowOlderAndForward(t *testing.T) {
+	for _, schema := range []string{"v2", "legacy"} {
+		t.Run(schema, func(t *testing.T) {
+			ctx := context.Background()
+			p, db := ocFixtureDB(t, schema)
+			for i := 1; i <= 80; i++ {
+				id := fmt.Sprintf("msg_%03d", i)
+				part := fmt.Sprintf("prt_%03d", i)
+				text := fmt.Sprintf("fixture %d", i)
+				if schema == "v2" {
+					raw, _ := json.Marshal(map[string]string{"text": text})
+					ocExec(t, db, "INSERT INTO session_message VALUES(?,?,?,?,?,?,?)", id, "ses_a", "user", i, i, i, string(raw))
+				} else {
+					ocExec(t, db, "INSERT INTO message VALUES(?,?,?,?,?)", id, "ses_a", i, i, `{"role":"user"}`)
+					raw, _ := json.Marshal(map[string]any{"type": "text", "text": text})
+					ocExec(t, db, "INSERT INTO part VALUES(?,?,?,?,?,?)", part, "ses_a", id, i, i, string(raw))
+				}
+			}
+			latest, e := openCodeHistory(ctx, p, "ses_a", "recent")
+			if e != nil || len(latest.Items) != 64 || latest.Items[0].Text != "fixture 17" || latest.Items[63].Text != "fixture 80" || latest.OlderCursor == "" || latest.NextCursor == "" {
+				t.Fatalf("recent %v len=%d", e, len(latest.Items))
+			}
+			older, e := openCodeHistory(ctx, p, "ses_a", latest.OlderCursor)
+			if e != nil || len(older.Items) != 16 || older.Items[0].Text != "fixture 1" || older.Items[15].Text != "fixture 16" || older.OlderCursor != "" || older.NextCursor != "" {
+				t.Fatalf("older %v len=%d", e, len(older.Items))
+			}
+			if _, e = openCodeHistory(ctx, p, "ses_b", latest.OlderCursor); e == nil {
+				t.Fatal("cross scope older cursor")
+			}
+			if schema == "v2" {
+				ocExec(t, db, "INSERT INTO session_message VALUES(?,?,?,?,?,?,?)", "msg_new", "ses_a", "user", 81, 81, 81, `{"text":"new"}`)
+			} else {
+				ocExec(t, db, "INSERT INTO message VALUES(?,?,?,?,?)", "msg_new", "ses_a", 81, 81, `{"role":"user"}`)
+				ocExec(t, db, "INSERT INTO part VALUES(?,?,?,?,?,?)", "prt_new", "ses_a", "msg_new", 81, 81, `{"type":"text","text":"new"}`)
+			}
+			page, e := openCodeHistory(ctx, p, "ses_a", latest.NextCursor)
+			if e != nil || len(page.Items) != 1 || page.Items[0].Text != "new" {
+				t.Fatalf("forward %v len=%d", e, len(page.Items))
+			}
+		})
+	}
+}
