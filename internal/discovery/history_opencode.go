@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -22,6 +23,7 @@ import (
 )
 
 const ocHistoryPage = 64
+const ocOlderPrefix = "oc-older-v1:"
 const ocHistoryPageBytes = 240 << 10
 const ocHistoryItemBytes = 32 << 10
 
@@ -185,6 +187,19 @@ SELECT id,message_id,COALESCE(json_extract(msg,'$.role'),''),
 FROM page ORDER BY updated,id
 `
 
+// Reverse windows keep the same native ownership and text-only projection.
+// Legacy parts additionally filter visible text before taking a recent window,
+// so a run of tool records does not hide older conversation messages.
+func ocRecentSQL(schema string) string {
+	if schema == "v2" {
+		return strings.NewReplacer(" >= (?,?,?)", " < (?,?,?)", "ORDER BY time_updated,seq,id LIMIT 65", "ORDER BY time_updated DESC,seq DESC,id DESC LIMIT 65", "FROM page ORDER BY updated,seq,id", "FROM page ORDER BY updated DESC,seq DESC,id DESC").Replace(ocV2HistorySQL)
+	}
+	filter := ` AND CASE WHEN length(p.data)<=1048576 AND json_valid(p.data) THEN json_extract(p.data,'$.type')='text' AND COALESCE(json_extract(p.data,'$.synthetic'),0)=0 AND COALESCE(json_extract(p.data,'$.ignored'),0)=0 ELSE 0 END
+ AND CASE WHEN length(m.data)<=1048576 AND json_valid(m.data) THEN json_extract(m.data,'$.role') IN ('user','assistant') ELSE 0 END
+ AND (p.time_updated,0,p.id) < (?,?,?)`
+	return strings.NewReplacer(" AND (p.time_updated,0,p.id) >= (?,?,?)", filter, "ORDER BY p.time_updated,p.id LIMIT 65", "ORDER BY p.time_updated DESC,p.id DESC LIMIT 65", "FROM page ORDER BY updated,id", "FROM page ORDER BY updated DESC,id DESC").Replace(ocLegacyHistorySQL)
+}
+
 func ocBoundText(text string) string {
 	text = strings.ToValidUTF8(text, "\ufffd")
 	if len(text) <= ocHistoryItemBytes {
@@ -217,22 +232,45 @@ func openCodeHistory(ctx context.Context, p Profile, nativeID, cursor string) (a
 	if e != nil {
 		return empty, e
 	}
-	pos, e := ocHistoryDecode(p, nativeID, schema, cursor)
+	recent := cursor == "recent"
+	older := strings.HasPrefix(cursor, ocOlderPrefix)
+	descending := recent || older
+	decode := cursor
+	if recent {
+		decode = ""
+	} else if older {
+		decode = strings.TrimPrefix(cursor, ocOlderPrefix)
+	}
+	pos, e := ocHistoryDecode(p, nativeID, schema, decode)
 	if e != nil {
 		return empty, e
 	}
-	next := pos
+	next, newest := pos, pos
+	queryPos := pos
+	if recent {
+		queryPos.Updated = math.MaxInt64
+		queryPos.Seq = math.MaxInt64
+		queryPos.ID = "~"
+	}
+	query := ocV2HistorySQL
+	if schema == "legacy" {
+		query = ocLegacyHistorySQL
+	}
+	if descending {
+		query = ocRecentSQL(schema)
+	}
 	var rows *sql.Rows
 	if schema == "v2" {
-		rows, e = db.QueryContext(ctx, ocV2HistorySQL, nativeID, pos.Updated, pos.Seq, pos.ID)
+		rows, e = db.QueryContext(ctx, query, nativeID, queryPos.Updated, queryPos.Seq, queryPos.ID)
 	} else {
-		rows, e = db.QueryContext(ctx, ocLegacyHistorySQL, nativeID, nativeID, pos.Updated, pos.Seq, pos.ID)
+		rows, e = db.QueryContext(ctx, query, nativeID, nativeID, queryPos.Updated, queryPos.Seq, queryPos.ID)
 	}
 	if e != nil {
 		return empty, agent.ErrUnavailable
 	}
 	defer rows.Close()
 	count, total := 0, 0
+	more := false
 	out := agent.HistoryPage{Items: []agent.Item{}}
 	for rows.Next() {
 		var id, turn, role, body string
@@ -260,6 +298,7 @@ func openCodeHistory(ctx context.Context, p Profile, nativeID, cursor string) (a
 		item := agent.Item{ID: id, TurnID: turn, Type: kind, Text: body}
 		encoded, _ := json.Marshal(item)
 		if count == ocHistoryPage || (kind != "" && body != "" && total+len(encoded)+1 > ocHistoryPageBytes) {
+			more = true
 			break
 		}
 		count++
@@ -268,10 +307,25 @@ func openCodeHistory(ctx context.Context, p Profile, nativeID, cursor string) (a
 			total += len(encoded) + 1
 		}
 		next.Updated, next.Seq, next.ID, next.Digest = updated, seq, id, digest
+		if count == 1 {
+			newest = next
+		}
 	}
 	if rows.Err() != nil {
 		return empty, agent.ErrUnavailable
 	}
-	out.NextCursor = ocHistoryEncode(next)
+	if descending {
+		for i, j := 0, len(out.Items)-1; i < j; i, j = i+1, j-1 {
+			out.Items[i], out.Items[j] = out.Items[j], out.Items[i]
+		}
+		if recent {
+			out.NextCursor = ocHistoryEncode(newest)
+		}
+		if more && count > 0 {
+			out.OlderCursor = ocOlderPrefix + ocHistoryEncode(next)
+		}
+	} else {
+		out.NextCursor = ocHistoryEncode(next)
+	}
 	return out, nil
 }
