@@ -3,7 +3,8 @@ import {createRoot} from 'react-dom/client';
 import {APIError,WorkbenchAPI} from './sdk/api';
 import type {LabSession,Manifest,PanelInstance,Snapshot} from './sdk/types';
 import {registration} from './plugins/registry';
-import {contiguous,movePanel} from './shell/layout.mjs';
+import {movePanel} from './shell/layout.mjs';
+import {acceptSnapshot,applyPage} from './shell/reconcile.mjs';
 import './styles.css';
 
 const labelError=(e:unknown)=>e instanceof APIError
@@ -19,6 +20,7 @@ function App(){
   const [snap,setSnap]=useState<Snapshot|null>(null);
   const snapRef=useRef<Snapshot|null>(null);
   const selectedRef=useRef('');
+ const cacheRef=useRef(new Map<string,Snapshot>());
   const [newTitle,setNewTitle]=useState('');
   const [pluginID,setPluginID]=useState('');
   const [engines,setEngines]=useState<string[]>([]);
@@ -34,15 +36,15 @@ function App(){
   const dragRef=useRef('');
   const apply=useCallback((id:string,value:Snapshot)=>{
     if(selectedRef.current!==id||value.session.id!==id)return;
-    if(snapRef.current?.session.id===id&&snapRef.current.session.seq>value.session.seq)return;
-    snapRef.current=value;setSnap(value);
+    const next=acceptSnapshot(snapRef.current,value,id);if(next===snapRef.current||!next)return;
+    snapRef.current=next;cacheRef.current.set(id,next);if(cacheRef.current.size>16){const oldest=cacheRef.current.keys().next().value;if(oldest&&oldest!==id)cacheRef.current.delete(oldest)};setSnap(next);
   },[]);
   const select=(id:string)=>{
-    selectedRef.current=id;setSelected(id);snapRef.current=null;setSnap(null);
+    selectedRef.current=id;setSelected(id);snapRef.current=cacheRef.current.get(id)||null;setSnap(snapRef.current);
     if(id)try{localStorage.setItem('jjremote.selected',id)}catch{/* no storage */}
   };
   const disconnected=useCallback(()=>{
-    selectedRef.current='';snapRef.current=null;setSnap(null);setSelected('');
+    selectedRef.current='';cacheRef.current.clear();snapRef.current=null;setSnap(null);setSelected('');
     setAPI(null);setSessions([]);setPlugins([]);setEngines([]);setToken('');setStatus('等待登录');
   },[]);
   async function login(e:React.FormEvent){
@@ -58,29 +60,49 @@ function App(){
   }
   useEffect(()=>{
     if(!api||!selected)return;
-    const id=selected,ctrl=new AbortController();let timer:number|undefined;
+    const id=selected,ctrl=new AbortController();let timer:number|undefined,socket:WebSocket|undefined,connecting=false,ready=false,retryAt=0,delay=1000,lastMessage=0;
+    const live=()=>!ctrl.signal.aborted&&selectedRef.current===id;
+    const replace=async()=>{const fresh=await api.snapshot(id,ctrl.signal);if(live())apply(id,fresh)};
+    const page=(value:import('./sdk/types').EventPage)=>{if(!live())return false;const next=applyPage(snapRef.current,value,id);if(!next)return false;if(next!==snapRef.current){snapRef.current=next;cacheRef.current.set(id,next);setSnap(next)}return true};
+    const fail=()=>{ready=false;socket?.close();socket=undefined;retryAt=Date.now()+delay;delay=Math.min(15000,delay*2)};
+    const connect=async()=>{
+      if(!live()||connecting||socket||!snapRef.current||Date.now()<retryAt)return;
+      connecting=true;
+      try{
+        const cursor=snapRef.current.watermark;const ws=await api.stream(id,cursor,ctrl.signal);
+        if(!live()){ws.close();return}socket=ws;
+        const timeout=window.setTimeout(()=>{if(socket===ws&&!ready){fail()}},5000);
+        ws.onmessage=ev=>{
+          if(!live()||socket!==ws)return;
+          try{const frame=JSON.parse(ev.data);lastMessage=Date.now();
+ if(frame.type==="heartbeat"&&ready&&frame.sessionId===id)return;
+            if(frame.type==='ready'&&frame.sessionId===id&&frame.schemaVersion===1&&frame.afterSeq===cursor){ready=true;clearTimeout(timeout);delay=1000;setStatus('已同步');return}
+            if(!ready||frame.type!=='events'||!page(frame.page)){fail();return}
+            setStatus('已同步')
+          }catch{fail()}
+        };
+        ws.onerror=()=>{clearTimeout(timeout);if(socket===ws)fail()};
+        ws.onclose=()=>{clearTimeout(timeout);if(socket===ws)fail()};
+      }catch(e){if(live()){if(e instanceof APIError&&e.status===401){setError(labelError(e));disconnected()}else fail()}}
+      finally{connecting=false}
+    };
     const poll=async()=>{
       try{
-        const cursor=snapRef.current?.session.id===id?snapRef.current.session.seq:undefined;
-        if(cursor===undefined){apply(id,await api.snapshot(id,ctrl.signal))}
-        else {
-          const page=await api.events(id,cursor,ctrl.signal);
-          // If events are missed or a cursor becomes invalid, read a consistent full snapshot.
-          if(!contiguous(page.events,id,cursor)||page.hasMore||page.latestSeq!==cursor){
-            apply(id,await api.snapshot(id,ctrl.signal));
-          }
-        }
-        if(!ctrl.signal.aborted)setStatus('已同步');
+        if(!live())return;
+        if(ready&&Date.now()-lastMessage>35000)fail();
+        if(!snapRef.current){await replace()}
+        else if(!ready){const p=await api.events(id,snapRef.current.watermark,ctrl.signal);if(!page(p))await replace()}
+        if(live()){setStatus('已同步');void connect()}
       }catch(e){
-        if(ctrl.signal.aborted)return;
+        if(!live())return;
         if(e instanceof APIError&&e.status===401){setError(labelError(e));disconnected();return}
-        if(e instanceof APIError&&e.status===409){
-          try{const fresh=await api.snapshot(id,ctrl.signal);if(selectedRef.current===id)snapRef.current=null;apply(id,fresh);setStatus('已同步')}catch{setStatus('重连中')}
-        }else setStatus('重连中');
+        if(e instanceof APIError&&e.status===409){try{await replace();setStatus('已同步')}catch{setStatus('重连中')}}
+        else{setStatus('重连中');fail()}
       }
-      if(!ctrl.signal.aborted)timer=window.setTimeout(poll,900);
+      if(live())timer=window.setTimeout(poll,900);
     };
-    void poll();return()=>{ctrl.abort();if(timer!==undefined)clearTimeout(timer)};
+    const offline=()=>{if(live()){fail();setStatus("重连中")}};window.addEventListener("offline",offline);
+ void poll();return()=>{ctrl.abort();socket?.close();window.removeEventListener("offline",offline);if(timer!==undefined)clearTimeout(timer)};
   },[api,selected,apply,disconnected]);
   const mutate=async(action:()=>Promise<unknown>,id=selectedRef.current)=>{
     if(!api||!id||busyRef.current)return;

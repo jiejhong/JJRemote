@@ -1,0 +1,150 @@
+{
+  "snapshot": {
+    "schemaVersion": 1,
+    "watermark": 1,
+    "session": {
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "title": "fixture",
+      "columns": 2,
+      "seq": 1,
+      "createdAt": "2026-12-25T00:00:00Z"
+    },
+    "panels": [],
+    "agents": []
+  },
+  "page": {
+    "schemaVersion": 1,
+    "sessionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "afterSeq": 1,
+    "latestSeq": 7,
+    "hasMore": false,
+    "events": [
+      {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:2",
+        "seq": 2,
+        "sessionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "agent.bound",
+        "instanceId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "ts": "2026-12-25T00:00:00Z",
+        "payload": {
+          "projectionVersion": 1,
+          "bindingId": "cccccccccccccccccccccccccccccccc",
+          "nativeThreadId": "01a2aab4-ba8b-7c71-9b05-a0344a73ec27",
+          "engine": "codex",
+          "binding": {
+            "id": "cccccccccccccccccccccccccccccccc",
+            "sessionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "panelId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "engine": "codex",
+            "nativeThreadId": "01a2aab4-ba8b-7c71-9b05-a0344a73ec27",
+            "cwd": "isolated",
+            "profileRef": "jjremote-codex",
+            "cliVersion": "0.179.0",
+            "requests": []
+          },
+          "panel": {
+            "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "sessionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "pluginId": "agent.chat",
+            "pluginVersion": "1.0.0",
+            "config": {},
+            "position": 0,
+            "closed": false,
+            "lastReply": ""
+          }
+        }
+      },
+      {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:3",
+        "seq": 3,
+        "sessionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "agent.request.accepted",
+        "instanceId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "ts": "2026-12-25T00:00:00Z",
+        "payload": {
+          "projectionVersion": 1,
+          "bindingId": "cccccccccccccccccccccccccccccccc",
+          "requestId": "dddddddddddddddddddddddddddddddd",
+          "request": {
+            "id": "dddddddddddddddddddddddddddddddd",
+            "bindingId": "cccccccccccccccccccccccccccccccc",
+            "input": "fixture request",
+            "status": "starting",
+            "output": ""
+          }
+        }
+      },
+      {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:4",
+        "seq": 4,
+        "sessionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "agent.turn.started",
+        "instanceId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "ts": "2026-12-25T00:00:00Z",
+        "payload": {
+          "projectionVersion": 1,
+          "bindingId": "cccccccccccccccccccccccccccccccc",
+          "requestId": "dddddddddddddddddddddddddddddddd",
+          "nativeTurnId": "turn-A",
+          "status": "running",
+          "detail": "",
+          "appendOutput": ""
+        }
+      },
+      {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:5",
+        "seq": 5,
+        "sessionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "agent.message.delta",
+        "instanceId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "ts": "2026-12-25T00:00:00Z",
+        "payload": {
+          "projectionVersion": 1,
+          "bindingId": "cccccccccccccccccccccccccccccccc",
+          "requestId": "dddddddddddddddddddddddddddddddd",
+          "nativeTurnId": "turn-A",
+          "status": "running",
+          "detail": "",
+          "appendOutput": "P"
+        }
+      },
+      {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:6",
+        "seq": 6,
+        "sessionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "agent.turn.completed",
+        "instanceId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "ts": "2026-12-25T00:00:00Z",
+        "payload": {
+          "projectionVersion": 1,
+          "bindingId": "cccccccccccccccccccccccccccccccc",
+          "requestId": "dddddddddddddddddddddddddddddddd",
+          "nativeTurnId": "turn-A",
+          "status": "completed",
+          "detail": "",
+          "appendOutput": "ONG"
+        }
+      },
+      {
+        "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:7",
+        "seq": 7,
+        "sessionId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "panel.closed",
+        "instanceId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "ts": "2026-12-25T00:00:00Z",
+        "payload": {
+          "projectionVersion": 1,
+          "closed": true,
+          "position": 0
+        }
+      }
+    ]
+  },
+  "expected": {
+    "watermark": 7,
+    "closed": true,
+    "output": "PONG",
+    "status": "completed",
+    "requestId": "dddddddddddddddddddddddddddddddd"
+  }
+}

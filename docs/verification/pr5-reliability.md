@@ -1,0 +1,8 @@
+# PR5 reliability verification
+
+Local Windows REDMI and WSL Linux, dedicated loopback profiles and deterministic fixtures. No real cloud model/credentials, public exposure, production remote host, video, or device endpoints.
+
+- Go contract tests: shared projection-v1 fixture; concurrent SQLite mutation/read snapshot watermark consistency; paginated stable event identities; actual TLS WSS same-origin ticket auth, cross-session refusal, ticket replay refusal, reconnect cursor, read-only rejection. State and event committed together. Web reducer fixture: duplicate/out-of-order/gap/foreign/malformed version, stale snapshot ignored, exact request output and tombstone.
+- Real native browsers use actual installed/pinned CLI with fixture provider; PR1 mock and prior native adapter regression retained.
+- Long WSS acceptance test: real native Codex CLI behind compiled TLS Gateway; actual browser WSS frames, stale snapshot and duplicated delivered delta, lost POST response after server acceptance, 30-second offline interval, 300-second page closure with background turn completion, exact native ID and four fixture calls, no automatic replay. Additional browser gap injection tests REST fallback and neighbor session independence. The executed test results and exact workflow conclusion are recorded in the PR status; do not infer remote Tailscale acceptance from loopback TLS.
+- Interrupt uncertainty retains PR4 safe semantics (see postmortem 001). Gateway shutdown does not imply native process survives; unknown inputs must not be replayed. Browser close/online reconnect is a separate tested boundary.

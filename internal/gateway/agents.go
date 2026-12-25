@@ -120,3 +120,12 @@ func (g *Gateway) agentEngines(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, list)
 }
+
+func (g *Gateway) agentRequestStatus(w http.ResponseWriter, r *http.Request) {
+	v, e := g.store.AgentRequest(r.Context(), r.PathValue("sid"), r.PathValue("bid"), r.PathValue("rid"))
+	if e != nil {
+		agentError(w, e)
+		return
+	}
+	writeJSON(w, 200, v)
+}

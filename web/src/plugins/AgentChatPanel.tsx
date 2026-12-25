@@ -1,5 +1,6 @@
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import type {PanelProps} from './registry';
+import {APIError} from '../sdk/api';
 import type {NativeHistoryItem} from '../sdk/types';
 
 const liveStatuses=new Set(['starting','running','interrupting','uncertain']);
@@ -7,6 +8,22 @@ const labels:Record<string,string>={starting:'启动中',running:'原生执行�
 export function AgentChatPanel({panel,binding,agentApi,busy,onInvoke}:PanelProps){
  const [text,setText]=useState('');
  const pending=useRef<{requestId:string,text:string}|null>(null);
+ const key=binding?'jjremote.pending.'+binding.sessionId+'.'+binding.id:'';
+ const [pendingID,setPendingID]=useState('');
+ const [pendingText,setPendingText]=useState('');
+ const [pendingChecked,setPendingChecked]=useState(false);
+ const clearPending=()=>{pending.current=null;setPendingID('');setPendingText('');setPendingChecked(false);if(key)try{localStorage.removeItem(key)}catch{}};
+ useEffect(()=>{
+  if(!key||!binding||!agentApi)return;
+  let id='';try{id=localStorage.getItem(key)||''}catch{}
+  if(!id)return;
+  setPendingID(id);setPendingChecked(false);
+  let live=true;
+  void agentApi.requestStatus(binding.sessionId,binding.id,id).then(()=>{if(live)clearPending()}).catch(e=>{if(live&&e instanceof APIError&&e.status===404)setPendingChecked(true)});
+  return()=>{live=false};
+ },[key]);
+ useEffect(()=>{if(pendingID&&binding?.requests.some(r=>r.id===pendingID))clearPending()},[binding?.requests,pendingID]);
+
  const [history,setHistory]=useState<NativeHistoryItem[]>([]);
  const [cursor,setCursor]=useState('');
  const [historyLoaded,setHistoryLoaded]=useState(false);
@@ -15,11 +32,14 @@ export function AgentChatPanel({panel,binding,agentApi,busy,onInvoke}:PanelProps
  const engineLabel=binding.engine==="opencode"?"OpenCode":binding.engine==="claude"?"Claude Code":"Codex";
  const active=binding.requests.find(r=>liveStatuses.has(r.status));
  const send=()=>{
-  if(!text.trim()||busy||active)return;
-  const request=pending.current?.text===text?pending.current:{requestId:crypto.randomUUID(),text};
-  pending.current=request;
-  void onInvoke(async()=>{await agentApi.send(binding.sessionId,binding.id,request.requestId,request.text);pending.current=null;setText('')});
+  if(!text.trim()||busy||active||Boolean(pendingID&&!pendingChecked))return;
+  const rid=pendingID||crypto.randomUUID();
+  const request={requestId:rid,text};
+  pending.current=request;setPendingID(rid);setPendingText(text);setPendingChecked(false);
+  try{localStorage.setItem(key,rid)}catch{}
+  void onInvoke(async()=>{await agentApi.send(binding.sessionId,binding.id,request.requestId,request.text);clearPending();setText('')});
  };
+ const checkPending=()=>{if(!pendingID)return;void onInvoke(async()=>{try{await agentApi.requestStatus(binding.sessionId,binding.id,pendingID);clearPending()}catch(e){if(e instanceof APIError&&e.status===404){setPendingChecked(true);return}throw e}})};
  const read=async(older=false)=>{
   setHistoryError('');
   try{
@@ -36,18 +56,20 @@ export function AgentChatPanel({panel,binding,agentApi,busy,onInvoke}:PanelProps
    <button disabled={busy||active?.status!=='running'||!active.nativeTurnId} onClick={()=>active&&void onInvoke(()=>agentApi.interrupt(binding.sessionId,binding.id,active.id))}>中断本轮</button>
   </div>
   <div className="transcript" aria-live="polite">
-   {binding.requests.length===0&&<div className="muted">尚无本工作台发送的消息。消息通过原生 Agent，非模拟回复。</div>}
+   {binding.requests.length===0&&!pendingID&&<div className="muted">尚无本工作台发送的消息。消息通过原生 Agent，非模拟回复。</div>}
    {binding.requests.map(r=><section className="native-turn" key={r.id} data-testid="native-turn">
     <div className="bubble user"><small>你</small><p>{r.input}</p></div>
     <div className="bubble assistant"><small>{engineLabel} · <span data-testid="native-status">{labels[r.status]||r.status}</span>{r.nativeTurnId&&<code>{r.nativeTurnId}</code>}</small>
       <p data-testid="native-output">{r.output||'…'}</p>{r.detail&&<span className="muted">{r.detail}</span>}
     </div>
    </section>)}
+   {pendingID&&!binding.requests.some(r=>r.id===pendingID)&&<section data-testid="pending-turn" className="native-turn"><div className="bubble user"><small>待核对 · {pendingID}</small><p>{pendingText||'上次发送结果尚未确认'}</p></div></section>}
   </div>
+  {pendingID&&<div className="error">发送状态尚待确认，不会自动重发。<button type="button" disabled={busy} onClick={checkPending}>核对上次请求</button>{pendingChecked&&<span>服务端尚无此 ID；若确认重试，请输入原文，保留同一请求 ID。</span>}</div>}
   {active?.status==='uncertain'&&<div className="error">本轮结果未确认，请先恢复原线程；系统不会重复发送。</div>}
   <form onSubmit={e=>{e.preventDefault();send()}} className="native-composer">
    <label>原生输入<textarea aria-label="原生输入" rows={3} maxLength={8192} value={text} onChange={e=>setText(e.target.value)} placeholder={`仅向当前专用 ${engineLabel} 线程发送`} /></label>
-   <button type="submit" className="primary" disabled={busy||!!active||!text.trim()}>发送原生消息</button>
+   <button type="submit" className="primary" disabled={busy||!!active||!text.trim()||Boolean(pendingID&&!pendingChecked)}>{pendingID?"重试同一请求":"发送原生消息"}</button>
   </form>
   <p className="muted">{binding.engine!=="codex"?"对话模式，拒绝工具权限":"只读 sandbox"} · 不自动批准权限请求 · 忙时不追加输入 · 浏览器以事件游标增量恢复。</p>
   {historyError&&<div role="alert" className="error">{historyError}</div>}
