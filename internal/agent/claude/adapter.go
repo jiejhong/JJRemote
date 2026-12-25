@@ -607,6 +607,22 @@ func (a *Adapter) Close() {
 	}
 }
 
+// CloseVerified waits for all owned native CLI subprocesses to finish.
+func (a *Adapter) CloseVerified() error {
+	a.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		a.mu.Lock()
+		n := len(a.active)
+		a.mu.Unlock()
+		if n == 0 {
+			return nil
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return agent.ErrUncertain
+}
+
 // Managed native profile may contain CLI-generated state, but not executable configuration,
 // auth or symlinks. This is a capability boundary, not an OS sandbox.
 func checkProfile(root string) error {

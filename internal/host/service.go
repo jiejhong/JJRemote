@@ -11,6 +11,7 @@ import (
 	"errors"
 	"github.com/jiejhong/JJRemote/internal/agent"
 	"github.com/jiejhong/JJRemote/internal/agenthub"
+	"github.com/jiejhong/JJRemote/internal/discovery"
 	"github.com/jiejhong/JJRemote/internal/session"
 	"io"
 	"os"
@@ -87,9 +88,12 @@ type Service struct {
 	mu          sync.Mutex
 	store       *session.Store
 	hub         *agenthub.Hub
+	discovery   *discovery.Service
+	handoffRoot string
 	id, name    string
 	principals  []Principal
 	connections map[string]*Connection
+	external    map[string]ExternalObserver
 	writers     map[Scope]string
 	ttl         time.Duration
 	now         func() time.Time
@@ -181,6 +185,11 @@ func loadUsers(path, owner string) ([]Principal, error) {
 	return p, nil
 }
 func New(s *session.Store, h *agenthub.Hub, id, name, owner, users string) (*Service, error) {
+	return NewWithDiscovery(s, h, id, name, owner, users, nil)
+}
+
+func NewWithDiscovery(s *session.Store, h *agenthub.Hub, id, name, owner, users string, existing *discovery.Service) (*Service, error) {
+
 	ps, e := loadUsers(users, owner)
 	if e != nil {
 		return nil, e
@@ -188,7 +197,7 @@ func New(s *session.Store, h *agenthub.Hub, id, name, owner, users string) (*Ser
 	if id == "" || name == "" {
 		return nil, ErrForbidden
 	}
-	return &Service{store: s, hub: h, id: id, name: name, principals: ps, connections: map[string]*Connection{}, writers: map[Scope]string{}, ttl: 20 * time.Second, now: time.Now}, nil
+	return &Service{store: s, hub: h, discovery: existing, id: id, name: name, principals: ps, connections: map[string]*Connection{}, external: map[string]ExternalObserver{}, writers: map[Scope]string{}, ttl: 20 * time.Second, now: time.Now}, nil
 }
 func (s *Service) Authenticate(token string) (Principal, bool) {
 	if len(token) < 32 || len(token) > 256 {
@@ -205,26 +214,64 @@ func (s *Service) Authenticate(token string) (Principal, bool) {
 func (s *Service) Info(p Principal) Info {
 	return Info{s.id, s.name, 1, p, []string{"native_catalog", "single_debug_lease", "observer", "authenticated_replay"}}
 }
-func (s *Service) Engines(p Principal) []agenthub.EngineInfo {
-	if s.hub == nil {
-		return []agenthub.EngineInfo{}
+func (s *Service) Engines(ctx context.Context, p Principal) []agenthub.EngineInfo {
+	out := []agenthub.EngineInfo{}
+	if s.hub != nil {
+		out = s.hub.EngineInfo()
+	} else {
+		for _, engine := range []string{"codex", "opencode", "claude"} {
+			zero := 0
+			out = append(out, agenthub.EngineInfo{Engine: engine, ProfileScopeID: "jjremote-" + engine, Status: "not_configured", Count: &zero, Capabilities: []string{}})
+		}
 	}
-	out := s.hub.EngineInfo()
-	if p.Role != "owner" {
-		filtered := []agenthub.EngineInfo{}
-		for _, v := range out {
-			for _, scope := range p.Scopes {
-				if v.Engine == scope.Engine && v.ProfileScopeID == scope.ProfileScopeID {
-					filtered = append(filtered, v)
-					break
-				}
+	for _, info := range s.discovery.Engines() {
+		ids := allowedNativeIDs(p, info.Engine, info.ProfileScopeID)
+		if p.Role != "owner" && len(ids) == 0 {
+			continue
+		}
+		page, e := s.discovery.Catalog(ctx, info.Engine, info.ProfileScopeID, "", ids, p.Role == "owner")
+		if e != nil {
+			info.Status = "unavailable"
+		} else {
+			info.Count = page.Total
+			if info.Count == nil {
+				zero := 0
+				info.Count = &zero
 			}
 		}
-		return filtered
+		out = append(out, info)
 	}
-	return out
+	filtered := []agenthub.EngineInfo{}
+	for _, info := range out {
+		if p.Role == "owner" || len(allowedNativeIDs(p, info.Engine, info.ProfileScopeID)) > 0 {
+			filtered = append(filtered, info)
+		}
+	}
+	return filtered
+}
+func allowedNativeIDs(p Principal, engine, scope string) []string {
+	ids := []string{}
+	for _, v := range p.Scopes {
+		if v.Engine == engine && v.ProfileScopeID == scope {
+			ids = append(ids, v.NativeSessionID)
+		}
+	}
+	return ids
 }
 func (s *Service) Catalog(ctx context.Context, p Principal, engine, scope, cursor string) (agenthub.NativePage, error) {
+	if s.discovery.Has(engine, scope) {
+		ids := allowedNativeIDs(p, engine, scope)
+		if p.Role != "owner" && len(ids) == 0 {
+			return agenthub.NativePage{}, ErrForbidden
+		}
+		page, e := s.discovery.Catalog(ctx, engine, scope, cursor, ids, p.Role == "owner")
+		if e == nil {
+			for idx := range page.Sessions {
+				s.markExternalHandoff(ctx, p, &page.Sessions[idx])
+			}
+		}
+		return page, e
+	}
 	if s.hub == nil {
 		return agenthub.NativePage{}, agent.ErrUnavailable
 	}
@@ -275,6 +322,7 @@ func (s *Service) Catalog(ctx context.Context, p Principal, engine, scope, curso
 			if !p.Debug() {
 				n.DebugAvailable = false
 			}
+			s.markManagedHandoff(ctx, p, &n)
 			filtered = append(filtered, n)
 		}
 	}
@@ -303,6 +351,12 @@ func (s *Service) audit(ctx context.Context, c Connection, action, rid, result s
 	return s.store.ControlAudit(ctx, session.ControlAudit{HostID: s.id, Engine: c.Scope.Engine, Scope: c.Scope.ProfileScopeID, NativeID: c.Scope.NativeSessionID, UserID: c.UserID, Mode: c.Mode, Fence: c.Fence, RequestID: rid, Action: action, Result: result})
 }
 func (s *Service) Connect(ctx context.Context, p Principal, i ConnectInput) (Connection, error) {
+	// Metadata catalog entries are not managed bindings. Never opportunistically
+	// attach, resume, create a replacement thread or grant a lease to an external profile.
+	if s.discovery.Has(i.Engine, i.ProfileScopeID) {
+		return Connection{}, ErrForbidden
+	}
+
 	if s.hub == nil {
 		return Connection{}, agent.ErrUnavailable
 	}
@@ -315,6 +369,9 @@ func (s *Service) Connect(ctx context.Context, p Principal, i ConnectInput) (Con
 	s.expireLocked()
 	if len(s.connections) >= 128 {
 		return Connection{}, ErrLease
+	}
+	if i.Mode == "debug" && !s.allowManagedWrite(ctx, p, scope) {
+		return Connection{}, ErrForbidden
 	}
 	if i.Mode == "debug" && s.writers[scope] != "" {
 		return Connection{}, ErrLease
@@ -404,7 +461,7 @@ func (s *Service) WithWrite(ctx context.Context, p Principal, id, lease string, 
 	if e != nil {
 		return e
 	}
-	if c.Mode != "debug" || !p.Debug() {
+	if c.Mode != "debug" || !p.Debug() || !s.allowManagedWrite(ctx, p, c.Scope) {
 		return ErrForbidden
 	}
 	if c.LeaseID != lease || c.Fence != fence || s.writers[c.Scope] != id || !c.expires.After(s.now()) {

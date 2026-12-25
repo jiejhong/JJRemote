@@ -77,6 +77,27 @@ func (h *Hub) Close() {
 	h.mu.Unlock()
 	h.wg.Wait()
 }
+
+// CloseVerified is used by the local controlled handoff source. The caller
+// still holds the same data-directory lock; no release proof is written unless
+// every configured native process is known to have exited.
+func (h *Hub) CloseVerified() error {
+	h.mu.Lock()
+	h.closed = true
+	h.cancel()
+	var problem error
+	for _, a := range h.adapters {
+		if v, ok := a.(interface{ CloseVerified() error }); ok {
+			problem = errors.Join(problem, v.CloseVerified())
+		} else {
+			a.Close()
+			problem = errors.Join(problem, agent.ErrUnsupported)
+		}
+	}
+	h.mu.Unlock()
+	h.wg.Wait()
+	return problem
+}
 func profileRef(engine string) string {
 	switch engine {
 	case "codex":

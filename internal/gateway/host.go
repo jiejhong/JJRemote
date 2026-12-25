@@ -58,7 +58,7 @@ func (g *Gateway) hostInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, g.hosts.Info(principal(r)))
 }
 func (g *Gateway) hostAgents(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, g.hosts.Engines(principal(r)))
+	writeJSON(w, 200, g.hosts.Engines(r.Context(), principal(r)))
 }
 func (g *Gateway) nativeCatalog(w http.ResponseWriter, r *http.Request) {
 	p, e := g.hosts.Catalog(r.Context(), principal(r), r.PathValue("engine"), r.URL.Query().Get("scope"), r.URL.Query().Get("cursor"))

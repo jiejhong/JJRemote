@@ -155,3 +155,11 @@ Tailscale 优先；已有 N2N 的用户可显式选择 N2N。详见 [N2N 静态�
       -ts-host "$TS_IP:8314" -dev-ts-http -data "$DATA"
 
 访问 `http://<TS_IP>:8314`，确认页面标注调试 HTTP，再在自己的本机读取 data/owner-token 登录，勿共享或发送 token。默认不加载个人 CLI/profile，也不会自动连接实际硬件。调试结束 Ctrl+C；不要设置自启。Windows 使用相同参数，例如 `$ip=(tailscale ip -4).Trim()` 和 `.\bin\jjremote.exe -addr "${ip}:8314" -ts-host "${ip}:8314" -dev-ts-http -data "$env:LOCALAPPDATA\JJRemote"`。N2N 一律保留 TLS，见 PR9；此开发例外不适用于 N2N 或生产。
+
+### 已有 Agent Session 目录（主动授权）
+
+在 Host / 原生 Session 中，可通过 `-existing-profile-config` 显式配置已有 Codex、OpenCode 或 Claude Code 的真实 profile 根目录。按 Agent / profile、项目分组与更新时间浏览，显示精确可见数量、筛选加载页、展开详情复制原生 ID。默认不扫描用户目录，不修改已有会话；仅主动选择一个获授权的原生 ID 并点击旁观后，才读取该会话的用户/助手对话以及新增原生记录。Codex/Claude 以完整已写入记录刷新，OpenCode 以只读 SQLite 检查点刷新（可能滞后，不是实时 token 流）。外部 TUI 缺乏可证实的跨客户端独占控制时，调试保持禁用；已有专用纳管 Session 保留正常单写/多人旁观流程。配置格式、只读数据源及限制见 [已有 Session 目录验证说明](docs/verification/pr11-existing-session-discovery.md)。
+
+### 受控本机交接（现有原生 ID）
+
+已有默认个人 profile 仍为只读旁观；不直接接管任意外部 TUI。对已明确配置的专用受控原生 store，可由本机操作者先结束旧客户端、使用本机 handoff-source 命令登记同一现有 ID，确认受控原生进程退出后重新启动 Gateway。Gateway 和本机 source 共用 OS 数据锁，受控交接记录未验证或源任务结果不明确时禁止调试写入。详见 [受控交接与实际原生竞态验证](docs/verification/pr11-existing-session-discovery.md#local-controlled-source-handoff-same-native-store-no-clone)。

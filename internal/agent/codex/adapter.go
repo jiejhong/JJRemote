@@ -143,6 +143,23 @@ func (a *Adapter) Close() {
 		}
 	}
 }
+
+// CloseVerified reports whether this adapter's own App Server process exited.
+func (a *Adapter) CloseVerified() error {
+	a.Close()
+	a.mu.Lock()
+	r := a.client
+	a.mu.Unlock()
+	if r != nil {
+		select {
+		case <-r.exited:
+			return nil
+		default:
+			return agent.ErrUncertain
+		}
+	}
+	return nil
+}
 func samePath(a, b string) bool {
 	a = filepath.Clean(a)
 	b = filepath.Clean(b)

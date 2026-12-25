@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Actual native Codex and compiled Gateway acceptance using loopback fixture only."""
+from handoff_fixture import controlled_source,verify_controlled_handoff,MARKER
 import argparse, json, pathlib, tempfile, subprocess, threading, time, re, uuid, os
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import urllib.request, urllib.error
@@ -74,11 +75,14 @@ requires_openai_auth = false
 request_max_retries = 0
 stream_max_retries = 0
 ''',encoding='utf8')
+        external_config=data/"existing-fixture.json"
+        external_config.write_text(json.dumps({"profiles":[{"id":"existing-fixture","engine":"codex","label":"Existing fixture","path":str(profile)}]}),encoding="utf8")
+        external_config.chmod(0o600)
         leases={};bindings={}
         def start(port=0):
             nonlocal p
             leases.clear()
-            p=subprocess.Popen([args.gateway,'-addr','127.0.0.1:'+str(port),'-data',str(data),'-web',args.web,'-codex-bin',args.codex],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf8',errors='replace')
+            p=subprocess.Popen([args.gateway,'-addr','127.0.0.1:'+str(port),'-data',str(data),'-web',args.web,'-codex-bin',args.codex,'-existing-profile-config',str(external_config)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf8',errors='replace')
             line=p.stdout.readline();m=re.search(r'http://127\.0\.0\.1:(\d+)',line)
             if not m:
                 code=p.poll()
@@ -157,12 +161,39 @@ stream_max_retries = 0
             hist=call('GET',f'/sessions/{sa}/agents/{a["id"]}/history')['items']
             assert any(i.get('clientId')==ra and i.get('text')=='JJ-NATIVE-ALPHA1' for i in hist)
             assert not any('BETA1' in i.get('text','') for i in hist)
+            # Existing-native observer on exact same real transcript, no profile clone.
+            host=call('GET','/host')
+            def external(n,mode='observer',code=201):
+                return call('POST','/external-session-connections',{'hostId':host['hostId'],'engine':'codex','profileScopeId':'existing-fixture','nativeSessionId':n['nativeThreadId'],'mode':mode,'clientConnectionId':str(uuid.uuid4())},code)
+            def extread(c,cursor=''):
+                from urllib.parse import quote
+                return call('GET','/external-session-connections/'+c['connectionId']+'/history?cursor='+quote(cursor))
+            extA=external(a);extB=external(b);extA2=external(a)
+            external(a,'debug',403)
+            pA=extread(extA);pB=extread(extB);pA2=extread(extA2)
+            assert any(i.get('text')=='JJ-NATIVE-ALPHA1-PONG' for i in pA['items']),pA
+            assert any(i.get('text')=='JJ-NATIVE-BETA1-PONG' for i in pB['items']),pB
+            assert not any('BETA1' in i.get('text','') for i in pA['items'])
+            assert pA['items']==pA2['items']
+            cursorA,cursorB=pA['nextCursor'],pB['nextCursor']
+            assert cursorA and cursorB
+            time.sleep(.25)
+            assert extread(extA,cursorA)['items']==[]
             snap=call('GET',f'/sessions/{sa}/snapshot')
             events=call('GET',f'/sessions/{sa}/events?after_seq=0')['events']
             assert any(e['type']=='agent.message.delta' for e in events),events
             stop();port=start(port)
+            call('GET','/external-session-connections/'+extA['connectionId']+'/history',code=403)
+            extA=external(a);extB=external(b)
             call('POST',f'/sessions/{sa}/agents/{a["id"]}/resume',{},204)
             ra2=send(sa,a['id'],'JJ-NATIVE-ALPHA2');z=wait(sa,a['id'],ra2,'JJ-NATIVE-ALPHA2')
+            newA=extread(extA,cursorA);newB=extread(extB,cursorB)
+            assert any(i.get('text')=='JJ-NATIVE-ALPHA2-PONG' for i in newA['items']),newA
+            assert not any('ALPHA1' in i.get('text','') or 'BETA1' in i.get('text','') for i in newA['items'])
+            assert newB['items']==[]
+            call('POST','/external-session-connections/'+extA['connectionId']+'/release',{},204)
+            call('GET','/external-session-connections/'+extA['connectionId']+'/history',code=403)
+            print('PASS: exact external observers, native history and append cursor, 2 IDs isolated, same-ID two observers, debug denied, restart cursor and no replay',flush=True)
             snap=call('GET',f'/sessions/{sa}/snapshot')
             assert snap['agents'][0]['nativeThreadId']==a['nativeThreadId']
             hist=call('GET',f'/sessions/{sa}/agents/{a["id"]}/history')['items']
@@ -205,13 +236,27 @@ stream_max_retries = 0
                 except subprocess.TimeoutExpired:cli.terminate();cli.wait(timeout=10)
             port=start(port)
             call('POST',f'/sessions/{sb}/agents',{'mode':'attach','nativeThreadId':existing,'label':'foreign workspace'},404)
-            attached=binding(sc,'attach',existing)
+            native_args=['-codex-bin',args.codex]
+            controlled_source(args.gateway,data,'codex',sc,existing,native_args,locked=True)
+            stop()
+            controlled_source(args.gateway,data,'codex',sc,existing,native_args)
+            port=start(port)
+            attached=verify_controlled_handoff(call,'codex',sc,existing,data)
+            bindings[attached['id']]=attached
+            external_catalog=call('GET','/agents/codex/sessions?scope=existing-fixture')
+            external_row=next(x for x in external_catalog['sessions'] if x['nativeThreadId']==existing)
+            assert external_row.get('handoffReady') and external_row.get('handoffManagedScope')=='jjremote-codex' and not external_row.get('debugAvailable')
             assert attached['nativeThreadId']==existing
             hist=call('GET',f'/sessions/{sc}/agents/{attached["id"]}/history')['items']
             assert any(i.get('text')=='JJ-NATIVE-ATTACH-SEED-PONG' for i in hist)
             rid=send(sc,attached['id'],'JJ-NATIVE-ATTACH-WAKE');wait(sc,attached['id'],rid,'JJ-NATIVE-ATTACH-WAKE')
-            assert sorted(calls)==sorted(['JJ-NATIVE-ALPHA1','JJ-NATIVE-BETA1','JJ-NATIVE-ALPHA2','JJ-NATIVE-ATTACH-SEED','JJ-NATIVE-ATTACH-WAKE']),calls
-            print('PASS: actual native threads, exact request/turn history, streaming deltas, cross-session rejection, busy/duplicate denial, same UUID restart, explicit existing-thread attach with wrong workspace denial; 5 fixture calls, no hosted model',flush=True)
+            stop();port=start(port)
+            resumed=verify_controlled_handoff(call,'codex',sc,existing,data)
+            assert resumed['id']==attached['id'] and resumed['nativeThreadId']==existing
+            retained=call('GET',f'/sessions/{sc}/agents/{attached["id"]}/history')['items']
+            assert any(i.get('text')=='JJ-NATIVE-ATTACH-WAKE-PONG' for i in retained)
+            assert sorted(calls)==sorted(['JJ-NATIVE-ALPHA1','JJ-NATIVE-BETA1','JJ-NATIVE-ALPHA2','JJ-NATIVE-ATTACH-SEED','JJ-NATIVE-ATTACH-WAKE',MARKER]),calls
+            print('PASS: actual native threads, exact request/turn history, streaming deltas, cross-session rejection, busy/duplicate denial, same UUID restart, explicit existing-thread attach with wrong workspace denial; 6 fixture calls, no hosted model',flush=True)
         finally:
             stop();provider.shutdown()
 if __name__=='__main__':main()

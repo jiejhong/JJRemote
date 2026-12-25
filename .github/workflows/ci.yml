@@ -128,6 +128,10 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then gateway=bin/jjremote.exe; else gateway=bin/jjremote; fi
           python tests/native_opencode_probe.py --opencode "$JJREMOTE_OPENCODE_BIN" --gateway "$gateway" --web web/dist
+      - name: Actual native OpenCode existing-session read-only history
+        timeout-minutes: 4
+        shell: bash
+        run: python tests/native_opencode_history_probe.py --opencode "$JJREMOTE_OPENCODE_BIN"
       - name: Fetch pinned native Claude Code CLI (isolated official npm artifact)
         shell: bash
         run: |
@@ -159,6 +163,10 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then gateway=bin/jjremote.exe; else gateway=bin/jjremote; fi
           python tests/native_claude_probe.py --claude "$JJREMOTE_CLAUDE_BIN" --gateway "$gateway" --web web/dist
+      - name: Actual native Claude existing-session read-only history
+        timeout-minutes: 4
+        shell: bash
+        run: JJREMOTE_TEST_CLAUDE_BIN="$JJREMOTE_CLAUDE_BIN" go test ./internal/discovery -run TestClaudeHistoryNativeFixture -count=1 -v
       - name: Real browser acceptance
         working-directory: web
         run: npm run test:e2e

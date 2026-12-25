@@ -1,5 +1,5 @@
 import {secureRequestID} from './uuid';
-import type { HostInfo,EngineInfo,NativeEntry,NativePage,NativeConnection,NativeConnectResult,DeviceTarget,DeviceLease,DeviceReceipt,DeviceLogPage,AgentBinding, AgentRequest, NativeHistoryPage, EventPage, LabSession, Manifest, PanelContext, PanelInstance, PanelSDK, Snapshot } from './types';
+import type { HostInfo,EngineInfo,NativeEntry,NativePage,NativeConnection,ExternalObserverConnection,NativeConnectResult,DeviceTarget,DeviceLease,DeviceReceipt,DeviceLogPage,AgentBinding, AgentRequest, NativeHistoryPage, EventPage, LabSession, Manifest, PanelContext, PanelInstance, PanelSDK, Snapshot } from './types';
 
 export class APIError extends Error {
   constructor(readonly status:number, readonly code:string) { super(code); }
@@ -23,6 +23,13 @@ export class WorkbenchAPI {
   async hostInfo(){const info=await this.request<HostInfo>('/host');let saved='';try{saved=localStorage.getItem('jjremote.host.identity')||''}catch{};const pin=new URLSearchParams(location.hash.slice(1)).get('hostId');if((this.host&&this.host.hostId!==info.hostId)||(saved&&saved!==info.hostId)||(pin&&pin!==info.hostId))throw new APIError(409,'host_identity_changed');try{localStorage.setItem('jjremote.host.identity',info.hostId)}catch{};this.host=info;return info}
   hostEngines(){return this.request<EngineInfo[]>('/agents')}
   nativeSessions(engine:string,scope:string,cursor=''){return this.request<NativePage>('/agents/'+engine+'/sessions?scope='+encodeURIComponent(scope)+'&cursor='+encodeURIComponent(cursor))}
+  async connectExternal(entry:Pick<NativeEntry,'engine'|'profileRef'|'nativeThreadId'>){
+    const h=this.host||await this.hostInfo();
+    const result=await this.request<ExternalObserverConnection>('/external-session-connections','POST',{hostId:h.hostId,engine:entry.engine,profileScopeId:entry.profileRef,nativeSessionId:entry.nativeThreadId,mode:'observer',clientConnectionId:this.clientID});
+    if(result.hostId!==h.hostId||result.mode!=='observer'||result.scope.engine!==entry.engine||result.scope.profileScopeId!==entry.profileRef||result.scope.nativeSessionId!==entry.nativeThreadId)throw new APIError(409,'host_identity_changed');return result;
+  }
+  externalHistory(c:ExternalObserverConnection,cursor='',signal?:AbortSignal){return this.request<NativeHistoryPage>('/external-session-connections/'+c.connectionId+'/history?cursor='+encodeURIComponent(cursor),'GET',undefined,signal)}
+  releaseExternal(c:ExternalObserverConnection){return this.request<void>('/external-session-connections/'+c.connectionId+'/release','POST',{})}
   async connectNative(entry:Pick<NativeEntry,'engine'|'profileRef'|'nativeThreadId'|'labSessionId'>,mode:'debug'|'observer'){
     const h=this.host||await this.hostInfo();
     const result=await this.request<NativeConnectResult>('/session-connections','POST',{hostId:h.hostId,engine:entry.engine,profileScopeId:entry.profileRef,nativeSessionId:entry.nativeThreadId,labSessionId:entry.labSessionId,mode,clientConnectionId:this.clientID});

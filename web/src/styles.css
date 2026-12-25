@@ -21,3 +21,6 @@ button:focus-visible,input:focus-visible{outline:2px solid #72dbca;outline-offse
 .host-sessions{display:grid;gap:10px;margin-top:12px}
 .host-sessions article{display:flex;flex-direction:column;gap:6px;border:1px solid #304155;padding:10px;border-radius:8px;overflow-wrap:anywhere}
 .host-sessions button{margin-right:8px}
+
+.active-engine{border-color:#67dcca;color:#93f1df;background:#213e42}.native-filter{display:flex;align-items:center;gap:10px}.native-filter label{flex:1;min-width:0}.native-project{display:grid;gap:7px;min-width:0}.project-toggle{text-align:left;background:#203046;color:#c2e2e0;display:flex;justify-content:space-between;gap:8px;overflow-wrap:anywhere}.project-toggle small{flex:none}.native-project article{margin-left:9px}.native-project article strong{font-size:14px}.native-project details{font-size:12px;color:#9fb6cc}.native-project details code{display:block;user-select:text;margin:7px 0;overflow-wrap:anywhere}.native-project summary{cursor:pointer}.native-project article button{font-size:12px;margin:4px 6px 0 0}.native-project article small{color:#a6b7cf;font-size:11px}
+@media(max-width:680px){.host-browser{padding:10px}.host-card{padding:12px;min-width:0}.native-project article{margin-left:0}.native-filter{align-items:end}.native-filter button{margin-bottom:10px}}

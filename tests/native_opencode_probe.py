@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Actual native OpenCode and compiled Gateway acceptance using loopback fixture only."""
+from handoff_fixture import controlled_source,verify_controlled_handoff,MARKER
 import argparse, json, pathlib, tempfile, subprocess, threading, time, re, uuid, os, socket, base64
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import urllib.request, urllib.error
@@ -14,7 +15,7 @@ class RetryDirectory(tempfile.TemporaryDirectory):
                 if attempt==59: raise
                 time.sleep(.25)
 
-def seed(binary,profile,workspace,provider_port):
+def seed(binary,profile,workspace,provider_port,marker="JJ-NATIVE-ATTACH-SEED"):
     isolated={k:os.environ[k] for k in ('PATH','SystemRoot','WINDIR','SystemDrive','COMSPEC','PATHEXT','LANG','LC_ALL') if k in os.environ}
     home=profile/'home';tmp=profile/'tmp';password=uuid.uuid4().hex+uuid.uuid4().hex
     deny={'action':'*','resource':'*','effect':'deny'}
@@ -45,12 +46,12 @@ def seed(binary,profile,workspace,provider_port):
         else:raise AssertionError('isolated seed server not ready')
         n=req('POST','/api/session',{'title':'Native seed fixture','location':{'directory':str(workspace)},'agent':'jjremote-chat','model':model,'permissions':[deny]})['data']['id']
         mid='msg_seed_'+uuid.uuid4().hex
-        req('POST',f'/api/session/{n}/prompt',{'id':mid,'text':'JJ-NATIVE-ATTACH-SEED','delivery':'queue','resume':True})
+        req('POST',f'/api/session/{n}/prompt',{'id':mid,'text':marker,'delivery':'queue','resume':True})
         deadline=time.monotonic()+20
         while time.monotonic()<deadline:
             h=req('GET',f'/api/session/{n}/message?order=asc&limit=24')['data']
             if len(h)==3 and h[-1].get('outcome')=='succeeded':
-                assert h[0]['id']==mid and h[1]['content'][0]['text']=='JJ-NATIVE-ATTACH-SEED-PONG',h
+                assert h[0]['id']==mid and h[1]['content'][0]['text']==marker+'-PONG',h
                 return n
             time.sleep(.15)
         raise AssertionError('native seed generation not completed')
@@ -201,11 +202,22 @@ def main():
             existing=seed(args.opencode,profile,workspace,provider.server_port)
             port=start(port)
             call('POST',f'/sessions/{sb}/agents',{'engine':'opencode','mode':'attach','nativeThreadId':existing,'label':'foreign workspace'},404)
-            attached=binding(sc,'attach',existing)
+            native_args=['-opencode-bin',args.opencode,'-opencode-provider',f'http://127.0.0.1:{provider.server_port}/v1','-opencode-model','fixture-reply']
+            controlled_source(args.gateway,data,'opencode',sc,existing,native_args,locked=True)
+            stop()
+            controlled_source(args.gateway,data,'opencode',sc,existing,native_args)
+            port=start(port)
+            attached=verify_controlled_handoff(call,'opencode',sc,existing,data)
+            bindings[attached['id']]=attached
             assert attached['nativeThreadId']==existing
             hist=call('GET',f'/sessions/{sc}/agents/{attached["id"]}/history')['items']
             assert any(i.get('text')=='JJ-NATIVE-ATTACH-SEED-PONG' for i in hist),hist
             r=send(sc,attached['id'],'JJ-NATIVE-ATTACH-WAKE');wait(sc,attached['id'],r,'JJ-NATIVE-ATTACH-WAKE')
+            stop();port=start(port)
+            resumed=verify_controlled_handoff(call,'opencode',sc,existing,data)
+            assert resumed['id']==attached['id'] and resumed['nativeThreadId']==existing
+            retained=call('GET',f'/sessions/{sc}/agents/{attached["id"]}/history')['items']
+            assert any(i.get('text')=='JJ-NATIVE-ATTACH-WAKE-PONG' for i in retained)
             ri=send(sa,a['id'],'JJ-NATIVE-INTERRUPT');deadline=time.monotonic()+20
             while time.monotonic()<deadline:
                 r=status(sa,a['id'],ri)
@@ -221,8 +233,8 @@ def main():
                 if r['status'] in ('interrupted','uncertain','failed','completed'):break
                 time.sleep(.15)
             assert r['status']=='interrupted',r
-            assert sorted(calls)==sorted(['JJ-NATIVE-ALPHA1','JJ-NATIVE-BETA1','JJ-NATIVE-ALPHA2','JJ-NATIVE-ATTACH-SEED','JJ-NATIVE-ATTACH-WAKE','JJ-NATIVE-INTERRUPT']),calls
-            print('PASS actual OpenCode native threads same ID restart, existing native attach, streaming, interrupt, history and isolation; 6 fixture calls',flush=True)
+            assert sorted(calls)==sorted(['JJ-NATIVE-ALPHA1','JJ-NATIVE-BETA1','JJ-NATIVE-ALPHA2','JJ-NATIVE-ATTACH-SEED','JJ-NATIVE-ATTACH-WAKE','JJ-NATIVE-INTERRUPT',MARKER]),calls
+            print('PASS actual OpenCode native threads same ID restart, existing native attach, streaming, interrupt, history and isolation; 7 fixture calls',flush=True)
         finally:
             stop();provider.shutdown()
 if __name__=='__main__':main()
