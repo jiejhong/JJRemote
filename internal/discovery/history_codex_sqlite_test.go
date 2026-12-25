@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,5 +75,48 @@ func TestCodexPaginatedNativeHistoryWithoutRollouts(t *testing.T) {
 	next, e := s.History(ctx, "codex", p.ID, a, page.NextCursor)
 	if e != nil || len(next.Items) != 1 || next.Items[0].Text != "fixture updated" || next.Items[0].ID != page.Items[1].ID {
 		t.Fatalf("revision not stable: %v", e)
+	}
+}
+
+func TestCodexRecentWindowOlderAndForward(t *testing.T) {
+	ctx := context.Background()
+	root := fixtureRoot(t)
+	a, b := "10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000002"
+	p := Profile{"existing-codex", "codex", "fixture", root}
+	db, e := sql.Open("sqlite", filepath.Join(root, "thread_history_1.sqlite"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	if _, e = db.Exec("CREATE TABLE thread_items(thread_id TEXT,turn_id TEXT,item_id TEXT,rollout_ordinal INTEGER,updated_at_ordinal INTEGER,item_type TEXT,item_json TEXT)"); e != nil {
+		t.Fatal(e)
+	}
+	for i := 1; i <= 130; i++ {
+		id := fmt.Sprintf("msg-%03d", i)
+		raw, _ := json.Marshal(map[string]any{"type": "agentMessage", "id": id, "text": fmt.Sprintf("fixture %d", i)})
+		if _, e = db.Exec("INSERT INTO thread_items VALUES(?,?,?,?,?,?,?)", a, "turn", id, i, i, "agentMessage", string(raw)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, e = db.Exec("INSERT INTO thread_items VALUES(?,?,?,?,?,?,?)", b, "turn", "msg-x", 999, 999, "agentMessage", `{"type":"agentMessage","id":"msg-x","text":"FOREIGN_SENTINEL"}`); e != nil {
+		t.Fatal(e)
+	}
+	latest, e := codexProjectionHistory(ctx, p, a, "recent")
+	if e != nil || len(latest.Items) != 100 || latest.Items[0].Text != "fixture 31" || latest.Items[99].Text != "fixture 130" || latest.OlderCursor == "" || latest.NextCursor == "" {
+		t.Fatalf("recent window: %v len=%d", e, len(latest.Items))
+	}
+	older, e := codexProjectionHistory(ctx, p, a, latest.OlderCursor)
+	if e != nil || len(older.Items) != 30 || older.Items[0].Text != "fixture 1" || older.Items[29].Text != "fixture 30" || older.OlderCursor != "" || older.NextCursor != "" {
+		t.Fatalf("older window: %v len=%d", e, len(older.Items))
+	}
+	if _, e = codexProjectionHistory(ctx, p, b, latest.OlderCursor); e == nil {
+		t.Fatal("foreign older cursor accepted")
+	}
+	if _, e = db.Exec("INSERT INTO thread_items VALUES(?,?,?,?,?,?,?)", a, "turn", "msg-new", 131, 131, "agentMessage", `{"type":"agentMessage","id":"msg-new","text":"fixture new"}`); e != nil {
+		t.Fatal(e)
+	}
+	forward, e := codexProjectionHistory(ctx, p, a, latest.NextCursor)
+	if e != nil || len(forward.Items) != 1 || forward.Items[0].Text != "fixture new" {
+		t.Fatalf("forward: %v len=%d", e, len(forward.Items))
 	}
 }
