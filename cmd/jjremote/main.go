@@ -22,6 +22,7 @@ import (
 	"github.com/jiejhong/JJRemote/internal/agent/codex"
 	"github.com/jiejhong/JJRemote/internal/agent/opencode"
 	"github.com/jiejhong/JJRemote/internal/agenthub"
+	"github.com/jiejhong/JJRemote/internal/artifact"
 	"github.com/jiejhong/JJRemote/internal/device"
 	"github.com/jiejhong/JJRemote/internal/discovery"
 	"github.com/jiejhong/JJRemote/internal/gateway"
@@ -39,6 +40,7 @@ func main() {
 func run() error {
 	var discoveryConfig string
 	var source sourceOptions
+	var artifactConfig string
 	var addr, data, web, codexBin, ocBin, ocProvider, ocModel, claudeBin, claudeProvider, claudeModel, tlsCert, tlsKey, deviceConfig, hostUsers, hostName, tsHost, n2nHost, n2nInterface, n2nCIDR string
 	flag.StringVar(&addr, "addr", "127.0.0.1:8314", "literal listener IP:port (loopback default; explicit overlay flags for remote)")
 	flag.StringVar(&data, "data", ".jjremote", "private data directory")
@@ -65,6 +67,7 @@ func run() error {
 	flag.StringVar(&source.nativeID, "handoff-source-native-id", "", "exact pre-existing native session ID")
 	flag.StringVar(&source.labID, "handoff-source-lab-session", "", "existing local LabSession for the controlled native workspace")
 	flag.BoolVar(&source.confirm, "handoff-confirm-controlled-store", false, "confirm all writers of this dedicated native store use the same JJRemote data lock; previous local client has ended")
+	flag.StringVar(&artifactConfig, "artifact-config", "", "absolute private read-only artifact root allowlist")
 	flag.Parse()
 	if source.enabled() && !source.valid() {
 		return errors.New("complete handoff-source flags and explicit controlled-store confirmation required")
@@ -155,6 +158,10 @@ func run() error {
 		if e != nil {
 			return e
 		}
+	}
+	artifacts, e := artifact.Load(artifactConfig, a)
+	if e != nil {
+		return e
 	}
 	targets, e := device.Load(deviceConfig)
 	if e != nil {
@@ -247,7 +254,7 @@ func run() error {
 		return e
 	}
 	hostService.SetHandoffRoot(a)
-	h, e := gateway.NewWithOverlayMode(store, reg, token, web, hub, devices, hostService, remoteHost, peerCIDR, overlayCheck, *devTSHTTP)
+	h, e := gateway.NewWithArtifacts(store, reg, token, web, hub, devices, hostService, remoteHost, peerCIDR, overlayCheck, *devTSHTTP, artifacts)
 	if e != nil {
 		return e
 	}

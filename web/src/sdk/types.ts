@@ -66,3 +66,13 @@ export interface NativeConnection{connectionId:string;clientConnectionId:string;
 export interface NativeConnectResult{connection:NativeConnection;snapshot:Snapshot;watermark:number}
 
 export interface ExternalObserverConnection{connectionId:string;hostId:string;scope:{engine:string;profileScopeId:string;nativeSessionId:string};userId:string;mode:"observer";expiresInSeconds:number}
+export type ArtifactScope={sessionId:string}|{connectionId:string}|{externalConnectionId:string};
+export interface ArtifactItem{id:string;name:string;kind:'dir'|'file';size:number;modified?:string;mime?:string;preview?:'text'|'image'|'video'}
+export interface ArtifactPage{items:ArtifactItem[];nextCursor?:number;truncated?:boolean}
+export interface ArtifactText{item:ArtifactItem;text:string;truncated:boolean}
+export interface ArtifactPanelSDK {
+ artifactList(scope:ArtifactScope,dir?:string,cursor?:number,signal?:AbortSignal):Promise<ArtifactPage>;
+ artifactMetadata(scope:ArtifactScope,id:string,signal?:AbortSignal):Promise<ArtifactItem>;
+ artifactText(scope:ArtifactScope,id:string,signal?:AbortSignal):Promise<ArtifactText>;
+ artifactBytes(scope:ArtifactScope,id:string,start?:number,end?:number,signal?:AbortSignal):Promise<ArrayBuffer>;
+}

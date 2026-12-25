@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/jiejhong/JJRemote/internal/agenthub"
+	"github.com/jiejhong/JJRemote/internal/artifact"
 	"github.com/jiejhong/JJRemote/internal/device"
 	"github.com/jiejhong/JJRemote/internal/host"
 	"github.com/jiejhong/JJRemote/internal/plugin"
@@ -32,6 +33,7 @@ type Gateway struct {
 	agents       *agenthub.Hub
 	devices      *device.Manager
 	hosts        *host.Service
+	artifacts    *artifact.Service
 	remoteHost   string
 	peerCIDR     *net.IPNet
 	overlayCheck func() error
@@ -61,6 +63,10 @@ func NewWithOverlay(s *session.Store, r *plugin.Registry, token, web string, hub
 }
 
 func NewWithOverlayMode(s *session.Store, r *plugin.Registry, token, web string, hub *agenthub.Hub, devices *device.Manager, hosts *host.Service, remoteHost string, peerCIDR *net.IPNet, overlayCheck func() error, devTSHTTP bool) (http.Handler, error) {
+	return NewWithArtifacts(s, r, token, web, hub, devices, hosts, remoteHost, peerCIDR, overlayCheck, devTSHTTP, nil)
+}
+func NewWithArtifacts(s *session.Store, r *plugin.Registry, token, web string, hub *agenthub.Hub, devices *device.Manager, hosts *host.Service, remoteHost string, peerCIDR *net.IPNet, overlayCheck func() error, devTSHTTP bool, artifacts *artifact.Service) (http.Handler, error) {
+
 	if devTSHTTP {
 		h, _, e := net.SplitHostPort(remoteHost)
 		if e != nil || !isTailnetIP(net.ParseIP(h)) || peerCIDR != nil || overlayCheck == nil {
@@ -73,10 +79,23 @@ func NewWithOverlayMode(s *session.Store, r *plugin.Registry, token, web string,
 	if len(token) < 32 || len(token) > 256 || strings.ContainsAny(token, "\r\n\t ") {
 		return nil, errors.New("owner token must contain 32–256 non-whitespace characters")
 	}
-	g := &Gateway{store: s, registry: r, token: token, web: web, agents: hub, devices: devices, hosts: hosts, remoteHost: remoteHost, peerCIDR: peerCIDR, overlayCheck: overlayCheck, devTSHTTP: devTSHTTP}
+	g := &Gateway{store: s, registry: r, token: token, web: web, agents: hub, devices: devices, hosts: hosts, remoteHost: remoteHost, peerCIDR: peerCIDR, overlayCheck: overlayCheck, devTSHTTP: devTSHTTP, artifacts: artifacts}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", g.health)
 	m.HandleFunc("GET /api/v1/host", g.anyAuth(g.hostInfo))
+	m.HandleFunc("GET /api/v1/sessions/{sid}/artifacts", g.authorize(g.artifactList))
+	m.HandleFunc("GET /api/v1/sessions/{sid}/artifacts/{aid}/metadata", g.authorize(g.artifactMetadata))
+	m.HandleFunc("GET /api/v1/sessions/{sid}/artifacts/{aid}/text", g.authorize(g.artifactText))
+	m.HandleFunc("GET /api/v1/sessions/{sid}/artifacts/{aid}/content", g.authorize(g.artifactContent))
+	m.HandleFunc("GET /api/v1/session-connections/{cid}/artifacts", g.anyAuth(g.artifactList))
+	m.HandleFunc("GET /api/v1/session-connections/{cid}/artifacts/{aid}/metadata", g.anyAuth(g.artifactMetadata))
+	m.HandleFunc("GET /api/v1/session-connections/{cid}/artifacts/{aid}/text", g.anyAuth(g.artifactText))
+	m.HandleFunc("GET /api/v1/session-connections/{cid}/artifacts/{aid}/content", g.anyAuth(g.artifactContent))
+	m.HandleFunc("GET /api/v1/external-session-connections/{eid}/artifacts", g.anyAuth(g.artifactList))
+	m.HandleFunc("GET /api/v1/external-session-connections/{eid}/artifacts/{aid}/metadata", g.anyAuth(g.artifactMetadata))
+	m.HandleFunc("GET /api/v1/external-session-connections/{eid}/artifacts/{aid}/text", g.anyAuth(g.artifactText))
+	m.HandleFunc("GET /api/v1/external-session-connections/{eid}/artifacts/{aid}/content", g.anyAuth(g.artifactContent))
+
 	m.HandleFunc("GET /api/v1/agents", g.anyAuth(g.hostAgents))
 	m.HandleFunc("GET /api/v1/agents/{engine}/sessions", g.anyAuth(g.nativeCatalog))
 	m.HandleFunc("POST /api/v1/external-session-connections", g.anyAuth(g.connectExternal))
@@ -152,7 +171,7 @@ func NewWithOverlayMode(s *session.Store, r *plugin.Registry, token, web string,
 			writeError(w, 503, "overlay_interface_unavailable")
 			return
 		}
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' "+strings.Replace(requestOrigin(r), "http", "ws", 1)+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; connect-src 'self' "+strings.Replace(requestOrigin(r), "http", "ws", 1)+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if origin := r.Header.Get("Origin"); origin != "" {
 			u, e := url.Parse(origin)
 			if e != nil || u.Scheme != strings.Split(requestOrigin(r), ":")[0] || u.Host != r.Host || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {

@@ -1,5 +1,5 @@
 import {secureRequestID} from './uuid';
-import type { HostInfo,EngineInfo,NativeEntry,NativePage,NativeConnection,ExternalObserverConnection,NativeConnectResult,DeviceTarget,DeviceLease,DeviceReceipt,DeviceLogPage,AgentBinding, AgentRequest, NativeHistoryPage, EventPage, LabSession, Manifest, PanelContext, PanelInstance, PanelSDK, Snapshot } from './types';
+import type { ArtifactScope,ArtifactItem,ArtifactPage,ArtifactText,HostInfo,EngineInfo,NativeEntry,NativePage,NativeConnection,ExternalObserverConnection,NativeConnectResult,DeviceTarget,DeviceLease,DeviceReceipt,DeviceLogPage,AgentBinding, AgentRequest, NativeHistoryPage, EventPage, LabSession, Manifest, PanelContext, PanelInstance, PanelSDK, Snapshot } from './types';
 
 export class APIError extends Error {
   constructor(readonly status:number, readonly code:string) { super(code); }
@@ -60,6 +60,24 @@ export class WorkbenchAPI {
   nativeSend(c:NativeConnection,requestId:string,text:string){return this.request<AgentRequest>('/session-connections/'+c.connectionId+'/messages','POST',{leaseId:c.leaseId||'',fence:c.fence,requestId,text})}
   nativeResume(c:NativeConnection){return this.request<void>('/session-connections/'+c.connectionId+'/resume','POST',{leaseId:c.leaseId||'',fence:c.fence})}
   nativeInterrupt(c:NativeConnection,requestId:string){return this.request<void>('/session-connections/'+c.connectionId+'/interrupt','POST',{leaseId:c.leaseId||'',fence:c.fence,requestId})}
+  private artifactPath(scope:ArtifactScope,id?:string){
+    const root='sessionId' in scope?'/sessions/'+encodeURIComponent(scope.sessionId):'externalConnectionId' in scope?'/external-session-connections/'+encodeURIComponent(scope.externalConnectionId):'/session-connections/'+encodeURIComponent(scope.connectionId);
+    return root+'/artifacts'+(id?'/'+encodeURIComponent(id):'');
+  }
+  artifactList(scope:ArtifactScope,dir='',cursor=0,signal?:AbortSignal){
+    return this.request<ArtifactPage>(this.artifactPath(scope)+'?dir='+encodeURIComponent(dir)+'&cursor='+cursor,'GET',undefined,signal)
+  }
+  artifactMetadata(scope:ArtifactScope,id:string,signal?:AbortSignal){return this.request<ArtifactItem>(this.artifactPath(scope,id)+'/metadata','GET',undefined,signal)}
+  artifactText(scope:ArtifactScope,id:string,signal?:AbortSignal){return this.request<ArtifactText>(this.artifactPath(scope,id)+'/text','GET',undefined,signal)}
+  async artifactBytes(scope:ArtifactScope,id:string,start?:number,end?:number,signal?:AbortSignal){
+    const range=start!==undefined&&end!==undefined?'bytes='+start+'-'+end:undefined;
+    const r=await fetch('/api/v1'+this.artifactPath(scope,id)+'/content',{headers:{Authorization:'Bearer '+this.token,...(range?{Range:range}:{})},signal,credentials:'omit',cache:'no-store'});
+    if(!r.ok){let code='artifact_unavailable';try{code=(await r.json()).error||code}catch{};throw new APIError(r.status,code)}
+    if(range&&(r.status!==206||!r.headers.get('Content-Range')?.startsWith('bytes '+start+'-'+end+'/')))throw new APIError(409,'artifact_changed');
+    const rawSize=r.headers.get('Content-Length');const size=rawSize===null?NaN:Number(rawSize);
+    if(!Number.isSafeInteger(size)||size<0||size>16*1024*1024||(range&&size!==end!-start!+1))throw new APIError(409,'artifact_changed');
+    const b=await r.arrayBuffer();if(b.byteLength!==size)throw new APIError(409,'artifact_changed');return b
+  }
   plugins(){return this.request<Manifest[]>('/plugins')}
   engines(){return this.request<string[]>("/agent-engines")}
   sessions(){return this.request<LabSession[]>('/sessions')}
