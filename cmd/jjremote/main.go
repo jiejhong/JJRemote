@@ -38,6 +38,7 @@ func main() {
 }
 func run() error {
 	var discoveryConfig string
+	var source sourceOptions
 	var addr, data, web, codexBin, ocBin, ocProvider, ocModel, claudeBin, claudeProvider, claudeModel, tlsCert, tlsKey, deviceConfig, hostUsers, hostName, tsHost, n2nHost, n2nInterface, n2nCIDR string
 	flag.StringVar(&addr, "addr", "127.0.0.1:8314", "literal listener IP:port (loopback default; explicit overlay flags for remote)")
 	flag.StringVar(&data, "data", ".jjremote", "private data directory")
@@ -60,7 +61,23 @@ func run() error {
 	flag.StringVar(&n2nCIDR, "n2n-cidr", "", "explicit existing N2N IPv4 overlay network /24 to /30")
 	devTSHTTP := flag.Bool("dev-ts-http", false, "development only: direct literal Tailscale IP HTTP, no TLS or proxy")
 	flag.StringVar(&discoveryConfig, "existing-profile-config", "", "absolute private opt-in read-only native metadata profile configuration")
+	flag.StringVar(&source.engine, "handoff-source-engine", "", "local controlled-source engine (codex/opencode/claude; no network listener)")
+	flag.StringVar(&source.nativeID, "handoff-source-native-id", "", "exact pre-existing native session ID")
+	flag.StringVar(&source.labID, "handoff-source-lab-session", "", "existing local LabSession for the controlled native workspace")
+	flag.BoolVar(&source.confirm, "handoff-confirm-controlled-store", false, "confirm all writers of this dedicated native store use the same JJRemote data lock; previous local client has ended")
 	flag.Parse()
+	if source.enabled() && !source.valid() {
+		return errors.New("complete handoff-source flags and explicit controlled-store confirmation required")
+	}
+	if source.enabled() && (tsHost != "" || n2nHost != "" || *devTSHTTP || tlsCert != "" || hostUsers != "" || discoveryConfig != "" || deviceConfig != "") {
+		return errors.New("local handoff source must not expose a listener or use external profile discovery")
+	}
+	if source.enabled() {
+		if (source.engine == "codex" && (codexBin == "" || ocBin != "" || claudeBin != "")) || (source.engine == "opencode" && (ocBin == "" || codexBin != "" || claudeBin != "")) || (source.engine == "claude" && (claudeBin == "" || codexBin != "" || ocBin != "")) {
+			return errors.New("enable only selected native CLI for local handoff")
+		}
+	}
+
 	if (tlsCert == "") != (tlsKey == "") {
 		return errors.New("both TLS flags required")
 	}
@@ -101,6 +118,12 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	if source.enabled() {
+		st, err := os.Lstat(filepath.Join(a, "workbench.db"))
+		if err != nil || !st.Mode().IsRegular() {
+			return errors.New("handoff requires the existing controlled store")
+		}
+	}
 	if e = os.MkdirAll(a, 0700); e != nil {
 		return e
 	}
@@ -118,15 +141,20 @@ func run() error {
 		return e
 	}
 	defer unlock()
-	idx := filepath.Join(web, "index.html")
-	fi, e := os.Stat(idx)
-	if e != nil || !fi.Mode().IsRegular() {
-		return errors.New("web build not found; run npm ci and npm run build in web, or pass -web")
+	if !source.enabled() {
+		idx := filepath.Join(web, "index.html")
+		fi, e := os.Stat(idx)
+		if e != nil || !fi.Mode().IsRegular() {
+			return errors.New("web build not found; run npm ci and npm run build in web, or pass -web")
+		}
 	}
 	tokenPath := filepath.Join(a, "owner-token")
-	token, e := ownerToken(tokenPath)
-	if e != nil {
-		return e
+	var token string
+	if !source.enabled() {
+		token, e = ownerToken(tokenPath)
+		if e != nil {
+			return e
+		}
 	}
 	targets, e := device.Load(deviceConfig)
 	if e != nil {
@@ -141,16 +169,21 @@ func run() error {
 		return e
 	}
 	defer store.Close()
-	if e = store.ResetDevices(context.Background()); e != nil {
-		return e
+	if !source.enabled() {
+		if e = store.ResetDevices(context.Background()); e != nil {
+			return e
+		}
 	}
-	devices, e := device.New(store, filepath.Join(a, "device-workspaces"), targets)
-	if e != nil {
-		return e
-	}
-	defer devices.Close()
-	if e = store.MarkInterruptedByRestart(context.Background()); e != nil {
-		return e
+	var devices *device.Manager
+	if !source.enabled() {
+		devices, e = device.New(store, filepath.Join(a, "device-workspaces"), targets)
+		if e != nil {
+			return e
+		}
+		defer devices.Close()
+		if e = store.MarkInterruptedByRestart(context.Background()); e != nil {
+			return e
+		}
 	}
 	var hub *agenthub.Hub
 	var adapters []agent.Adapter
@@ -191,6 +224,13 @@ func run() error {
 		}
 		defer hub.Close()
 	}
+	if source.enabled() {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		bounded, stop := context.WithTimeout(ctx, 5*time.Minute)
+		defer stop()
+		return runHandoffSource(bounded, a, store, hub, source, os.Stdin)
+	}
 	hostID, e := host.HostID(a)
 	if e != nil {
 		return e
@@ -206,6 +246,7 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	hostService.SetHandoffRoot(a)
 	h, e := gateway.NewWithOverlayMode(store, reg, token, web, hub, devices, hostService, remoteHost, peerCIDR, overlayCheck, *devTSHTTP)
 	if e != nil {
 		return e

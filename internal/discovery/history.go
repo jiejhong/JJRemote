@@ -60,3 +60,12 @@ func (s *Service) History(ctx context.Context, engine, scope, id, cursor string)
 	}
 	return agent.HistoryPage{}, agent.ErrUnsupported
 }
+
+// ProfilePath returns the opted-in canonical directory only to the local host
+// authority; it is never a public API field or client-provided lookup path.
+func (s *Service) ProfilePath(engine, scope string) (string, bool) {
+	if !s.Has(engine, scope) {
+		return "", false
+	}
+	return s.profiles[scope].Path, true
+}

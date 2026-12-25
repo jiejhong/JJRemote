@@ -464,6 +464,54 @@ func codex(ctx context.Context, p Profile, allowed map[string]bool) ([]record, e
 			}
 		}
 	}
+	// Native rollout filenames supply exact IDs when a live SQLite checkpoint
+	// or index has not materialized them yet. No transcript is opened.
+	scanned := 0
+	for _, dir := range []string{"sessions", "archived_sessions"} {
+		root := filepath.Join(p.Path, dir)
+		canonical, e := filepath.EvalSymlinks(root)
+		if e != nil || !same(canonical, root) {
+			continue
+		}
+		st, e := os.Lstat(root)
+		if e != nil || !st.IsDir() {
+			continue
+		}
+		loaded = true
+		_ = filepath.WalkDir(root, func(path string, ent os.DirEntry, e error) error {
+			if e != nil {
+				return e
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			scanned++
+			if scanned > 100000 {
+				return agent.ErrUnsupported
+			}
+			if ent.IsDir() || ent.Type()&os.ModeSymlink != 0 {
+				return nil
+			}
+			name := ent.Name()
+			if !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, ".jsonl") || len(name) < 36+6 {
+				return nil
+			}
+			id := name[len(name)-36-6 : len(name)-6]
+			if !validNative("codex", id) || !permit(allowed, id) || !regular(path) {
+				return nil
+			}
+			if _, ok := by[id]; ok {
+				return nil
+			}
+			if info, e := ent.Info(); e == nil && info.Mode().IsRegular() {
+				by[id] = record{id: id, updated: info.ModTime().UnixMilli(), archived: dir == "archived_sessions", source: "codex_rollout_filename"}
+			}
+			return nil
+		})
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if !loaded {
 		return nil, agent.ErrUnavailable
 	}

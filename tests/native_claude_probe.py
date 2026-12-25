@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Actual native Claude Code and compiled Gateway acceptance using loopback fixture only."""
+from handoff_fixture import controlled_source,verify_controlled_handoff,MARKER
 import argparse, json, pathlib, tempfile, subprocess, threading, time, re, uuid, os, socket, base64
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import urllib.request, urllib.error
@@ -162,11 +163,22 @@ def main():
             workspace=data/'agent-workspaces'/sc;workspace.mkdir(mode=0o700)
             stop();existing=seed(args.claude,profile,workspace,provider.server_port);port=start(port)
             call('POST',f'/sessions/{sb}/agents',{'engine':'claude','mode':'attach','nativeThreadId':existing,'label':'foreign workspace'},404)
-            attached=binding(sc,'attach',existing)
+            native_args=['-claude-bin',args.claude,'-claude-provider',f'http://127.0.0.1:{provider.server_port}','-claude-model','claude-sonnet-4-6']
+            controlled_source(args.gateway,data,'claude',sc,existing,native_args,locked=True)
+            stop()
+            controlled_source(args.gateway,data,'claude',sc,existing,native_args)
+            port=start(port)
+            attached=verify_controlled_handoff(call,'claude',sc,existing,data)
+            bindings[attached['id']]=attached
             assert attached['nativeThreadId']==existing
             hist=call('GET',f'/sessions/{sc}/agents/{attached["id"]}/history')['items']
             assert any(i.get('text')=='JJ-NATIVE-ATTACH-SEED-PONG' for i in hist)
             r=send(sc,attached['id'],'JJ-NATIVE-ATTACH-WAKE');wait(sc,attached['id'],r,'JJ-NATIVE-ATTACH-WAKE')
+            stop();port=start(port)
+            resumed=verify_controlled_handoff(call,'claude',sc,existing,data)
+            assert resumed['id']==attached['id'] and resumed['nativeThreadId']==existing
+            retained=call('GET',f'/sessions/{sc}/agents/{attached["id"]}/history')['items']
+            assert any(i.get('text')=='JJ-NATIVE-ATTACH-WAKE-PONG' for i in retained)
             ri=send(sa,a['id'],'JJ-NATIVE-INTERRUPT');deadline=time.monotonic()+20
             while time.monotonic()<deadline:
                 r=status(sa,a['id'],ri)
@@ -189,8 +201,8 @@ def main():
             assert calls.count('JJ-NATIVE-INTERRUPT')==1
             if r['status']=='uncertain':
                 call('POST',f'/sessions/{sa}/agents/{a["id"]}/messages',{'requestId':str(uuid.uuid4()),'text':'JJ-NATIVE-MUST-NOT-SEND'},409)
-            assert sorted(calls)==sorted(['JJ-NATIVE-ALPHA1','JJ-NATIVE-BETA1','JJ-NATIVE-ALPHA2','JJ-NATIVE-ATTACH-SEED','JJ-NATIVE-ATTACH-WAKE','JJ-NATIVE-INTERRUPT']),calls
-            print('PASS actual Claude Code native threads same ID restart, explicit dedicated attach, streaming, interrupt, history and isolation; 6 fixture calls',flush=True)
+            assert sorted(calls)==sorted(['JJ-NATIVE-ALPHA1','JJ-NATIVE-BETA1','JJ-NATIVE-ALPHA2','JJ-NATIVE-ATTACH-SEED','JJ-NATIVE-ATTACH-WAKE','JJ-NATIVE-INTERRUPT',MARKER]),calls
+            print('PASS actual Claude Code native threads same ID restart, explicit dedicated attach, streaming, interrupt, history and isolation; 7 fixture calls',flush=True)
         finally:
             stop();provider.shutdown()
 if __name__=='__main__':main()

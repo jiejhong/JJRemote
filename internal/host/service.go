@@ -89,6 +89,7 @@ type Service struct {
 	store       *session.Store
 	hub         *agenthub.Hub
 	discovery   *discovery.Service
+	handoffRoot string
 	id, name    string
 	principals  []Principal
 	connections map[string]*Connection
@@ -263,7 +264,13 @@ func (s *Service) Catalog(ctx context.Context, p Principal, engine, scope, curso
 		if p.Role != "owner" && len(ids) == 0 {
 			return agenthub.NativePage{}, ErrForbidden
 		}
-		return s.discovery.Catalog(ctx, engine, scope, cursor, ids, p.Role == "owner")
+		page, e := s.discovery.Catalog(ctx, engine, scope, cursor, ids, p.Role == "owner")
+		if e == nil {
+			for idx := range page.Sessions {
+				s.markExternalHandoff(ctx, p, &page.Sessions[idx])
+			}
+		}
+		return page, e
 	}
 	if s.hub == nil {
 		return agenthub.NativePage{}, agent.ErrUnavailable
@@ -315,6 +322,7 @@ func (s *Service) Catalog(ctx context.Context, p Principal, engine, scope, curso
 			if !p.Debug() {
 				n.DebugAvailable = false
 			}
+			s.markManagedHandoff(ctx, p, &n)
 			filtered = append(filtered, n)
 		}
 	}
@@ -361,6 +369,9 @@ func (s *Service) Connect(ctx context.Context, p Principal, i ConnectInput) (Con
 	s.expireLocked()
 	if len(s.connections) >= 128 {
 		return Connection{}, ErrLease
+	}
+	if i.Mode == "debug" && !s.allowManagedWrite(ctx, p, scope) {
+		return Connection{}, ErrForbidden
 	}
 	if i.Mode == "debug" && s.writers[scope] != "" {
 		return Connection{}, ErrLease
@@ -450,7 +461,7 @@ func (s *Service) WithWrite(ctx context.Context, p Principal, id, lease string, 
 	if e != nil {
 		return e
 	}
-	if c.Mode != "debug" || !p.Debug() {
+	if c.Mode != "debug" || !p.Debug() || !s.allowManagedWrite(ctx, p, c.Scope) {
 		return ErrForbidden
 	}
 	if c.LeaseID != lease || c.Fence != fence || s.writers[c.Scope] != id || !c.expires.After(s.now()) {

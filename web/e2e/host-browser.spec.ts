@@ -112,6 +112,10 @@ stream_max_retries = 0
   const obs1='observer1-'+randomUUID()+randomUUID(),obs2='observer2-'+randomUUID()+randomUUID();
   const users=path.join(data,'host-users.json');
   await stop();
+  const gatewayBin=process.env.JJREMOTE_BIN||path.join(repo,'bin',process.platform==='win32'?'jjremote.exe':'jjremote');
+  const source=spawn(gatewayBin,['-data',data,'-codex-bin',codexBin!,'-handoff-source-engine','codex','-handoff-source-native-id',a.nativeThreadId,'-handoff-source-lab-session',labA.id,'-handoff-confirm-controlled-store'],{cwd:repo,stdio:['pipe','pipe','pipe'],windowsHide:true});
+  const receipt=await new Promise<string>((resolve,reject)=>{let out='',err='';const timer=setTimeout(()=>{source.kill('SIGTERM');reject(Error('controlled source timed out'))},60000);source.stdout!.on('data',v=>out+=v);source.stderr!.on('data',v=>err+=v);source.once('error',e=>{clearTimeout(timer);reject(e)});source.once('exit',code=>{clearTimeout(timer);if(code===0)resolve(out);else reject(Error('controlled source failed '+code+' '+err.slice(0,300)))});source.stdin!.end('JJ-BROWSER-HANDOFF\n')});
+  expect(receipt).toContain('verified release recorded');
   await writeFile(users,JSON.stringify({users:[{id:'observer1',token:obs1,role:'observer',scopes:[scope(a)]},{id:'observer2',token:obs2,role:'observer',scopes:[scope(a)]}]}),{mode:0o600});
   await start(Number(new URL(base).port),['-host-users',users]);
   const c1=await browser.newContext({ignoreHTTPSErrors:true}),c2=await browser.newContext({ignoreHTTPSErrors:true});
@@ -124,6 +128,7 @@ stream_max_retries = 0
     await expect(p.getByTestId('host-id')).toHaveText(host);
     await p.locator('.host-card .native-actions button').filter({hasText:/codex/}).click();
     await expect(p.locator('[data-testid="native-entry"][data-native-id="'+a.nativeThreadId+'"]')).toBeVisible();
+    await expect(p.locator('[data-testid="native-entry"][data-native-id="'+a.nativeThreadId+'"]')).toContainText('受控交接已登记');
    }
    await expect(page.locator('[data-testid="native-entry"][data-native-id="'+b.nativeThreadId+'"]')).toBeVisible();
    for(const p of [o1,o2]){
@@ -146,7 +151,7 @@ stream_max_retries = 0
    await login(wrong,obs2,'#hostId=wrong-host-id');
    await expect(wrong.locator('.login')).toBeVisible();
    await expect(wrong.getByTestId('host-id')).toHaveCount(0);
-   expect(calls).toEqual(['JJ-BROWSER-SEED-A','JJ-BROWSER-SEED-B','JJ-BROWSER-HOST-ROUND']);
+   expect(calls).toEqual(['JJ-BROWSER-SEED-A','JJ-BROWSER-SEED-B','JJ-BROWSER-HANDOFF','JJ-BROWSER-HOST-ROUND']);
   }finally{await c1.close();await c2.close()}
  });
 });

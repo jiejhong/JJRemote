@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Actual native Codex and compiled Gateway acceptance using loopback fixture only."""
+from handoff_fixture import controlled_source,verify_controlled_handoff,MARKER
 import argparse, json, pathlib, tempfile, subprocess, threading, time, re, uuid, os
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import urllib.request, urllib.error
@@ -235,13 +236,27 @@ stream_max_retries = 0
                 except subprocess.TimeoutExpired:cli.terminate();cli.wait(timeout=10)
             port=start(port)
             call('POST',f'/sessions/{sb}/agents',{'mode':'attach','nativeThreadId':existing,'label':'foreign workspace'},404)
-            attached=binding(sc,'attach',existing)
+            native_args=['-codex-bin',args.codex]
+            controlled_source(args.gateway,data,'codex',sc,existing,native_args,locked=True)
+            stop()
+            controlled_source(args.gateway,data,'codex',sc,existing,native_args)
+            port=start(port)
+            attached=verify_controlled_handoff(call,'codex',sc,existing,data)
+            bindings[attached['id']]=attached
+            external_catalog=call('GET','/agents/codex/sessions?scope=existing-fixture')
+            external_row=next(x for x in external_catalog['sessions'] if x['nativeThreadId']==existing)
+            assert external_row.get('handoffReady') and external_row.get('handoffManagedScope')=='jjremote-codex' and not external_row.get('debugAvailable')
             assert attached['nativeThreadId']==existing
             hist=call('GET',f'/sessions/{sc}/agents/{attached["id"]}/history')['items']
             assert any(i.get('text')=='JJ-NATIVE-ATTACH-SEED-PONG' for i in hist)
             rid=send(sc,attached['id'],'JJ-NATIVE-ATTACH-WAKE');wait(sc,attached['id'],rid,'JJ-NATIVE-ATTACH-WAKE')
-            assert sorted(calls)==sorted(['JJ-NATIVE-ALPHA1','JJ-NATIVE-BETA1','JJ-NATIVE-ALPHA2','JJ-NATIVE-ATTACH-SEED','JJ-NATIVE-ATTACH-WAKE']),calls
-            print('PASS: actual native threads, exact request/turn history, streaming deltas, cross-session rejection, busy/duplicate denial, same UUID restart, explicit existing-thread attach with wrong workspace denial; 5 fixture calls, no hosted model',flush=True)
+            stop();port=start(port)
+            resumed=verify_controlled_handoff(call,'codex',sc,existing,data)
+            assert resumed['id']==attached['id'] and resumed['nativeThreadId']==existing
+            retained=call('GET',f'/sessions/{sc}/agents/{attached["id"]}/history')['items']
+            assert any(i.get('text')=='JJ-NATIVE-ATTACH-WAKE-PONG' for i in retained)
+            assert sorted(calls)==sorted(['JJ-NATIVE-ALPHA1','JJ-NATIVE-BETA1','JJ-NATIVE-ALPHA2','JJ-NATIVE-ATTACH-SEED','JJ-NATIVE-ATTACH-WAKE',MARKER]),calls
+            print('PASS: actual native threads, exact request/turn history, streaming deltas, cross-session rejection, busy/duplicate denial, same UUID restart, explicit existing-thread attach with wrong workspace denial; 6 fixture calls, no hosted model',flush=True)
         finally:
             stop();provider.shutdown()
 if __name__=='__main__':main()

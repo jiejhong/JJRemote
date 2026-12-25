@@ -235,3 +235,20 @@ func (a *Adapter) Close() {
 		}
 	}
 }
+
+// CloseVerified confirms the owned server process, not any external client.
+func (a *Adapter) CloseVerified() error {
+	a.mu.Lock()
+	s := a.server
+	a.mu.Unlock()
+	a.Close()
+	if s != nil {
+		select {
+		case <-s.done:
+			return nil
+		default:
+			return agent.ErrUncertain
+		}
+	}
+	return nil
+}

@@ -22,13 +22,16 @@ type EngineInfo struct {
 }
 type NativeEntry struct {
 	agent.NativeSession
-	LabSessionID      string `json:"labSessionId"`
-	BindingID         string `json:"bindingId,omitempty"`
-	Managed           bool   `json:"managed"`
-	DebugAvailable    bool   `json:"debugAvailable"`
-	ObserverAvailable bool   `json:"observerAvailable"`
-	CatalogOnly       bool   `json:"catalogOnly,omitempty"`
-	Source            string `json:"source,omitempty"`
+	LabSessionID        string `json:"labSessionId"`
+	BindingID           string `json:"bindingId,omitempty"`
+	Managed             bool   `json:"managed"`
+	DebugAvailable      bool   `json:"debugAvailable"`
+	ObserverAvailable   bool   `json:"observerAvailable"`
+	CatalogOnly         bool   `json:"catalogOnly,omitempty"`
+	Source              string `json:"source,omitempty"`
+	HandoffRequired     bool   `json:"handoffRequired,omitempty"`
+	HandoffReady        bool   `json:"handoffReady,omitempty"`
+	HandoffManagedScope string `json:"handoffManagedScope,omitempty"`
 }
 type NativePage struct {
 	Sessions   []NativeEntry `json:"sessions"`
