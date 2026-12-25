@@ -529,6 +529,17 @@ func codex(ctx context.Context, p Profile, allowed map[string]bool) ([]record, e
 	if !loaded {
 		return nil, agent.ErrUnavailable
 	}
+	// New native paginated history may remain available after rollout files are removed.
+	// Check only the IDs already present in this authorized catalog, without reading messages.
+	if db, err := openCodexProjection(ctx, p); err == nil {
+		for id, r := range by {
+			if codexProjectionHas(ctx, db, id) {
+				r.localHistory = true
+				by[id] = r
+			}
+		}
+		db.Close()
+	}
 	out := []record{}
 	for _, r := range by {
 		out = append(out, r)
