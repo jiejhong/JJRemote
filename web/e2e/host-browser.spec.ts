@@ -140,7 +140,7 @@ stream_max_retries = 0
    await page.locator('.native-composer button[type=submit]').click();
    for(const p of [page,o1,o2])await expect(p.getByTestId('host-native-output').last()).toHaveText('JJ-BROWSER-HOST-ROUND-PONG',{timeout:25000});
    await expect.poll(()=>streamed).toBeGreaterThan(1);
-   await o1.locator('section.host-card > button').first().click();
+   await o1.getByTestId('host-read-history').click();
    await expect(o1.getByTestId('host-history').filter({hasText:'JJ-BROWSER-HOST-ROUND-PONG'})).toBeVisible();
    const wrong=await c2.newPage();
    await login(wrong,obs2,'#hostId=wrong-host-id');
