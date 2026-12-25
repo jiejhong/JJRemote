@@ -2,7 +2,7 @@
 
 # 10. 开发排期（建议 20 个工作日）
 
-以 **2 条并行开发线（后端/适配 + 前端/插件）和可用 DESKTOP、REDMI、Mac/手机测试机** 为估算假设；Day 1 为确认开工后的第一个工作日。目前只完成架构设计，不表示 JJRemote 已开发。若只有一个人串行开发，预留约 30–35 个工作日。专用屏幕采集/私有串口 ADB 协议未确认时，可能影响硬件功能里程碑；不阻塞其他模块。
+以 **2 条并行开发线（后端/适配 + 前端/插件）和可用 DESKTOP、REDMI、Mac/手机测试机** 为估算假设；Day 1 为确认开工后的第一个工作日。当前 PR1–PR3 已在 Draft 分支完成 Windows/Linux CI 验证；PR4 开发中，未合并或正式部署。若只有一个人串行开发，预留约 30–35 个工作日。专用屏幕采集/私有串口 ADB 协议未确认时，可能影响硬件功能里程碑；不阻塞其他模块。
 
 | 工期 | PR / 模块 | 交付与验收 |
 | --- | --- | --- |
@@ -37,3 +37,29 @@ PR1 默认 loopback ；V1 真机验收采用 Tailscale/Headscale 私网，设备
 ## 第一阶段 PR1 的可交付最小范围
 
 Go 服务、React/TypeScript Web shell、静态 manifest/统一插件 SDK、SQLite Session/Panel 持久化、实例新增/关闭、拖动布局保存、一个明确标注 Mock 的 demonstration Panel、基础身份权限与事件流。默认只监听 loopback；测试至少覆盖非法 manifest、重复 ID、错误 Session 访问、布局恢复、并发操作、重启恢复；Windows/Linux CI。真实 Agent 与媒体不在 PR1 宣称完成。
+
+## Alma 评审后新增的 P0 可靠性门槛（用户已确认 2026-12-25）
+
+保持三原生引擎 → 可靠性门槛 → 设备、产物、双视频 → MVP → 桌面封装的顺序。原表 PR 编号表示模块规划，实际 GitHub PR 编号因独立可靠性增量而顺延；首周演示目标不当作已经验收，工期在可靠性门槛实际结果后修订。具体设计见 [架构约束](ARCHITECTURE.md#10-alma-借鉴后的工程约束2026-12-25-确认) 和 [技术评审](alma-architecture-review.md)。
+
+| 阶段 | 验收 |
+| --- | --- |
+| PR4 | Claude Code 真实 CLI、原生 UUID、两会话、精确 attach/resume、流式、interrupt、授权拒绝和真实 browser；夹具与真实第三方模型分开记录。 |
+| 独立可靠性 PR（设备 PR 前） | SQLite 事务事件日志及 snapshot watermark、统一 Go/TS 合并契约、WSS 推送及游标重放。实现并测试会话错投、旧 snapshot 晚到、delta 重复/乱序、连接中断/重连、乐观发送合并、tombstone、未确认命令不自动重发、浏览器关闭后台任务继续。每次故障记录具体证据和复盘。 |
+| 设备/产物/视频插件 | 复用同一权威 Session、权限、event envelope 与后台生命周期；按需加载 capabilities；测试两个视频流与串口及 Agent 同时运行不互相阻塞，文件下载/命令不得因重连重复。 |
+| MVP 真机 | DESKTOP + REDMI/Mac + 手机在 TS/Headscale 私网联调；断网30s/5min 后恢复，真实设备视频帧、时延、FPS与日志完整性独立验证。 |
+| Electron/V1 | 复用同一 Web/API，瘦客户端无独立业务数据库；在真实双视频+Agent+串口负载下记录启动、PSS/RSS、CPU/GPU、帧率/延迟；对照实验而非提前改写 Go/MyGo。 |
+
+- [ ] 旧快照不能抹去较新流式数据；事件/快照使用服务端单调序号而不是客户端墙钟；重复消息/乐观气泡只有一个有效身份。
+- [ ] 客户端关闭或断开时后台运行不中断；进程崩溃后的未知接受状态不盲重发，准确展示原生恢复边界。
+- [ ] 统一事件契约和跨端回归测试进入 CI，真实问题须有对应复盘及防复发用例。
+- [ ] 通过真实 TS direct/DERP 路径的鉴权、媒体与控制并行测试；无另建 Relay/TURN 或公网调试端口。
+
+## 新增 Host / Native Session Browser 门槛（2026-12-25 用户确认）
+
+当前 PR6 设备插件开发保持原范围。其后优先完成 [主机/原生 Session 浏览器](host-session-browser.md)，然后产物和视频插件全面接入。实际后续 PR 编号顺延。
+
+- [ ] 通过已配置 TS IP/DNS 与 HTTPS/WSS 认证连接指定研发主机，支持明确添加、保存、切换多个主机；错误 Host ID/凭据拒绝；无自建 Relay。
+- [ ] 主机 → Agent 类型 → 授权原生 Session 列表 → 点击连接现有 ID，显示已安装/可连接/忙碌/权限/不支持等实际状态，精确 attach/resume，不自动创线程替代。已有活跃外部 TUI 如无安全接口不得冒称可调试。
+- [ ] 每条原生 Session 一名调试者、多名旁观者，独占写租约及 fence 后端强制；跨 Host、跨 Session、Observer 写入、旧 lease 等负例全拒绝；两个并发申请只有一个成功，断线回收并可显式交接，后台任务继续且不重发命令。
+- [ ] 至少两台主机/三个客户端、每种引擎至少两条已存在专用原生 Session，实际 Web 界面验收，区分 fixture/hosted model/任意个人 Desktop TUI 与真实跨机可达性。
