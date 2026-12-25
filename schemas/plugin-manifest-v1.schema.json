@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:jjremote:plugin-manifest:v1",
+  "title": "JJRemote built-in panel manifest v1",
+  "type": "object",
+  "required": ["id","version","apiVersion","kind","title","frontend","provider","capabilities","multiInstance","simulated","configSchema"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"type":"string","pattern":"^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"},
+    "version": {"type":"string","pattern":"^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "apiVersion": {"const":1},
+    "kind": {"const":"panel"},
+    "title": {"type":"string","minLength":1},
+    "frontend": {"type":"string","minLength":1},
+    "provider": {"type":"string","minLength":1},
+    "capabilities": {"type":"array","items":{"type":"string"}},
+    "multiInstance": {"type":"boolean"},
+    "simulated": {"type":"boolean"},
+    "configSchema": {"type":"object"}
+  }
+}

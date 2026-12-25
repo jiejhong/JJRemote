@@ -1,0 +1,162 @@
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {APIError,WorkbenchAPI} from './sdk/api';
+import type {LabSession,Manifest,PanelInstance,Snapshot} from './sdk/types';
+import {registration} from './plugins/registry';
+import {contiguous,movePanel} from './shell/layout.mjs';
+import './styles.css';
+
+const labelError=(e:unknown)=>e instanceof APIError
+  ? ({unauthorized:'令牌无效，请重新登录。',invalid_input:'输入无效。',state_conflict:'状态已变化，已尝试刷新，请重试。',unsupported:'当前插件不支持此操作。',not_found:'会话或面板不存在。'}[e.code]??'请求失败（'+e.status+'）')
+  : '连接失败，确认本地 Gateway 正在运行。';
+
+function App(){
+  const [api,setAPI]=useState<WorkbenchAPI|null>(null);
+  const [token,setToken]=useState('');
+  const [sessions,setSessions]=useState<LabSession[]>([]);
+  const [plugins,setPlugins]=useState<Manifest[]>([]);
+  const [selected,setSelected]=useState('');
+  const [snap,setSnap]=useState<Snapshot|null>(null);
+  const snapRef=useRef<Snapshot|null>(null);
+  const selectedRef=useRef('');
+  const [newTitle,setNewTitle]=useState('');
+  const [pluginID,setPluginID]=useState('');
+  const [panelConfig,setPanelConfig]=useState<Record<string,string>>({});
+  const [busy,setBusy]=useState(false);
+  const busyRef=useRef(false);
+  const [error,setError]=useState('');
+  const [status,setStatus]=useState('等待登录');
+  const [drag,setDrag]=useState('');
+  const dragRef=useRef('');
+  const apply=useCallback((id:string,value:Snapshot)=>{
+    if(selectedRef.current!==id||value.session.id!==id)return;
+    if(snapRef.current?.session.id===id&&snapRef.current.session.seq>value.session.seq)return;
+    snapRef.current=value;setSnap(value);
+  },[]);
+  const select=(id:string)=>{
+    selectedRef.current=id;setSelected(id);snapRef.current=null;setSnap(null);
+    if(id)try{localStorage.setItem('jjremote.selected',id)}catch{/* no storage */}
+  };
+  const disconnected=useCallback(()=>{
+    selectedRef.current='';snapRef.current=null;setSnap(null);setSelected('');
+    setAPI(null);setSessions([]);setPlugins([]);setToken('');setStatus('等待登录');
+  },[]);
+  async function login(e:React.FormEvent){
+    e.preventDefault();if(busyRef.current||!token.trim())return;
+    busyRef.current=true;setBusy(true);setError('');
+    const client=new WorkbenchAPI(token.trim());
+    try{
+      const [list,manifest]=await Promise.all([client.sessions(),client.plugins()]);
+      setSessions(list);setPlugins(manifest);setPluginID(manifest.find(m=>registration(m))?.id??'');setPanelConfig({});setAPI(client);setToken('');setStatus('已连接');
+      let previous='';try{previous=localStorage.getItem('jjremote.selected')||''}catch{/* no storage */}
+      select(list.some(x=>x.id===previous)?previous:list[0]?.id??'');
+    }catch(e){setError(labelError(e))}finally{busyRef.current=false;setBusy(false)}
+  }
+  useEffect(()=>{
+    if(!api||!selected)return;
+    const id=selected,ctrl=new AbortController();let timer:number|undefined;
+    const poll=async()=>{
+      try{
+        const cursor=snapRef.current?.session.id===id?snapRef.current.session.seq:undefined;
+        if(cursor===undefined){apply(id,await api.snapshot(id,ctrl.signal))}
+        else {
+          const page=await api.events(id,cursor,ctrl.signal);
+          // If events are missed or a cursor becomes invalid, read a consistent full snapshot.
+          if(!contiguous(page.events,id,cursor)||page.hasMore||page.latestSeq!==cursor){
+            apply(id,await api.snapshot(id,ctrl.signal));
+          }
+        }
+        if(!ctrl.signal.aborted)setStatus('已同步');
+      }catch(e){
+        if(ctrl.signal.aborted)return;
+        if(e instanceof APIError&&e.status===401){setError(labelError(e));disconnected();return}
+        if(e instanceof APIError&&e.status===409){
+          try{const fresh=await api.snapshot(id,ctrl.signal);if(selectedRef.current===id)snapRef.current=null;apply(id,fresh);setStatus('已同步')}catch{setStatus('重连中')}
+        }else setStatus('重连中');
+      }
+      if(!ctrl.signal.aborted)timer=window.setTimeout(poll,900);
+    };
+    void poll();return()=>{ctrl.abort();if(timer!==undefined)clearTimeout(timer)};
+  },[api,selected,apply,disconnected]);
+  const mutate=async(action:()=>Promise<unknown>,id=selectedRef.current)=>{
+    if(!api||!id||busyRef.current)return;
+    busyRef.current=true;setBusy(true);setError('');
+    try{await action();apply(id,await api.snapshot(id));setStatus('已同步')}
+    catch(e){
+      setError(labelError(e));
+      if(e instanceof APIError&&e.status===401){disconnected()}
+      else if(e instanceof APIError&&e.status===409)try{apply(id,await api.snapshot(id))}catch{/* re-poll */}
+    }finally{busyRef.current=false;setBusy(false)}
+  };
+  async function createSession(e:React.FormEvent){
+    e.preventDefault();if(!api||!newTitle.trim()||busyRef.current)return;
+    busyRef.current=true;setBusy(true);setError('');
+    try{const item=await api.create(newTitle);setSessions(old=>[...old,item]);setNewTitle('');select(item.id)}
+    catch(e){setError(labelError(e))}finally{busyRef.current=false;setBusy(false)}
+  }
+  const active=(snap?.panels??[]).filter(p=>!p.closed);
+  const closed=(snap?.panels??[]).filter(p=>p.closed);
+  const available=plugins.filter(m=>registration(m));
+  const selectedPlugin=available.find(m=>m.id===pluginID);
+  const selectedRegistration=registration(selectedPlugin);
+  const saveLayout=(ids:string[],columns:1|2)=>{
+    const current=snapRef.current;if(!api||!current)return;
+    return mutate(()=>api.layout(current.session.id,current.session.seq,columns,ids),current.session.id);
+  };
+  function move(from:string,to:string){
+    const current=snapRef.current;if(!current||from===to)return;
+    void saveLayout(movePanel(current.panels.filter(p=>!p.closed).map(p=>p.id),from,to),current.session.columns)
+  }
+  function renderPanel(panel:PanelInstance,index:number){
+    const manifest=plugins.find(m=>m.id===panel.pluginId&&m.version===panel.pluginVersion);
+    const Component=registration(manifest)?.component;
+    return <article className={'panel '+(drag===panel.id?'dragging':'')} data-testid="panel" key={panel.id}
+      onDragOver={e=>{if(dragRef.current)e.preventDefault()}} onDrop={e=>{e.preventDefault();const from=dragRef.current;dragRef.current='';setDrag('');if(from)move(from,panel.id)}}>
+      <header className="panel-header">
+        <span className="drag-handle" draggable={!busy} title="拖动排序" aria-label="拖动排序" onDragStart={e=>{dragRef.current=panel.id;setDrag(panel.id);e.dataTransfer.setData('text/plain',panel.id);e.dataTransfer.effectAllowed='move'}} onDragEnd={()=>{dragRef.current='';setDrag('')}}>⠿</span>
+        <div className="panel-title"><strong>{panel.config.label||manifest?.title||panel.pluginId}</strong><small>{panel.pluginId} · {panel.id.slice(0,8)}</small></div>
+        <span className="mock-pill">模拟</span>
+        <button className="icon" aria-label="向前移动" title="向前移动" disabled={busy||index===0} onClick={()=>{const prev=active[index-1];if(prev)move(panel.id,prev.id)}}>←</button>
+        <button className="icon" aria-label="向后移动" title="向后移动" disabled={busy||index===active.length-1} onClick={()=>{const next=active[index+1];if(next)move(panel.id,next.id)}}>→</button>
+        <button className="icon" aria-label="关闭面板" title="关闭面板" disabled={busy} onClick={()=>void mutate(()=>api!.closed(panel.sessionId,panel.id,true))}>×</button>
+      </header>
+      {manifest&&Component
+        ? <Component panel={panel} sdk={api!.panel({sessionId:panel.sessionId,instanceId:panel.id,permissions:manifest.capabilities})} busy={busy} onInvoke={mutate}/>
+        : <div className="preview-box">此插件版本暂不支持，未启动 Provider。</div>}
+    </article>
+  }
+  return <div className="app">
+    <header className="topbar">
+      <div className="brand"><span className="brandmark">JJ</span><div><h1>JJRemote</h1><p>研发工作台 / Workbench</p></div></div>
+      <div className="topright"><span className="pill">PR1 · 模拟环境</span><span className={'connection '+(status==='重连中'?'offline':'')}><i/>{status}</span>{api&&<button onClick={disconnected}>退出</button>}</div>
+    </header>
+    {!api?<main className="login"><section className="login-card">
+      <div className="eyebrow">LOCAL WORKBENCH</div><h2>进入研发工作台</h2><p>使用本地 Gateway 创建的 owner-token 登录。仅模拟插件可用，应用默认监听 loopback。</p>
+      <form onSubmit={login}><label>Owner token<input type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} required placeholder="粘贴本机令牌"/></label><button className="primary" disabled={busy||!token.trim()} type="submit">连接工作台</button></form>
+      {error&&<div role="alert" className="error">{error}</div>}
+      <small>令牌仅保留在当前页面内存中，刷新后需要再次登录。</small>
+    </section></main>:<div className="body">
+      <aside className="sidebar">
+        <h2>研发 Session</h2><form onSubmit={createSession} className="create"><input aria-label="新 Session 名称" placeholder="新 Session 名称" maxLength={120} value={newTitle} onChange={e=>setNewTitle(e.target.value)}/><button className="primary" type="submit" disabled={busy||!newTitle.trim()}>＋</button></form>
+        <nav aria-label="Session 列表">{sessions.map(s=><button className={'session-link '+(selected===s.id?'selected':'')} key={s.id} disabled={busy} onClick={()=>select(s.id)}><span className="session-dot"/><span>{s.title}</span><small>{s.id.slice(0,6)}</small></button>)}</nav>
+        {!sessions.length&&<p className="muted">创建第一个研发 Session。</p>}
+        <div className="rail-bottom"><h3>已注册插件</h3>{plugins.map(p=><div className="plugin-entry" key={p.id}><span>{p.title}</span><small>{p.id} · v{p.version}</small><span className="mock-pill">模拟</span></div>)}<p>原生 Agent、终端、设备与媒体尚未接入。</p></div>
+      </aside>
+      <main className="workbench">
+        {error&&<div className="error" role="alert">{error}<button onClick={()=>setError('')} aria-label="清除错误">×</button></div>}
+        {snap?<><section className="work-head"><div><div className="eyebrow">SESSION / {snap.session.id.slice(0,8)}</div><h2>{snap.session.title}</h2><p>{active.length} 个打开面板 · 事件序号 <span data-testid="event-seq">{snap.session.seq}</span></p></div>
+          <div className="toolbar"><button className={snap.session.columns===1?'selected':''} disabled={busy} onClick={()=>void saveLayout(active.map(p=>p.id),1)}>单列</button><button className={snap.session.columns===2?'selected':''} disabled={busy} onClick={()=>void saveLayout(active.map(p=>p.id),2)}>分屏</button></div></section>
+          <form className="add" onSubmit={e=>{e.preventDefault();if(!selectedPlugin||!selectedRegistration)return;void mutate(async()=>{const config=Object.fromEntries(selectedRegistration.fields.flatMap(f=>panelConfig[f.key]?.trim()?[[f.key,panelConfig[f.key]!.trim()]]:[]));await api.addPanel(snap.session.id,selectedPlugin.id,config);setPanelConfig({})})}}>
+            {available.length>1&&<select aria-label="选择插件" value={pluginID} disabled={busy} onChange={e=>{setPluginID(e.target.value);setPanelConfig({})}}>{available.map(m=><option key={m.id} value={m.id}>{m.title}</option>)}</select>}
+            {selectedRegistration?.fields.map(f=><input key={f.key} aria-label={f.label} maxLength={f.maxLength} value={panelConfig[f.key]||''} onChange={e=>setPanelConfig(old=>({...old,[f.key]:e.target.value}))} placeholder={f.placeholder}/>)}
+            <button className="primary" type="submit" disabled={busy||!selectedPlugin}>＋ 新增模拟面板</button>
+          </form>
+          {active.length?<div className={'grid cols-'+snap.session.columns} data-testid="panel-grid">{active.map(renderPanel)}</div>:<div className="empty"><span>＋</span><h3>创建你的第一个面板</h3><p>试用模拟回显，多实例和布局将持久保存。</p></div>}
+          {closed.length>0&&<section className="closed"><h3>已关闭面板</h3>{closed.map(p=><button className="restore" key={p.id} disabled={busy} onClick={()=>void mutate(()=>api.closed(p.sessionId,p.id,false))}>↻ 重开 {p.config.label||p.pluginId}</button>)}</section>}
+          <footer>本地工作台 · 操作自动保存 · 拖动 ⠿ 或使用方向按钮排序 · 手机宽度自动单列</footer>
+        </>:<div className="empty"><span>▦</span><h3>{selected?'正在读取 Session…':'未选择 Session'}</h3><p>从左侧创建 Session，添加独立面板。</p></div>}
+      </main>
+    </div>}
+  </div>
+}
+createRoot(document.getElementById('root')!).render(<App/>);
