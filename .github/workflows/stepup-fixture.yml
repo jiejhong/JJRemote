@@ -1,0 +1,63 @@
+name: Pocket ID step-up fixture CI
+on:
+  pull_request:
+    branches: [main, "feat/**"]
+    paths:
+      - 'tests/stepupfixture/**'
+      - 'web/tests/stepup-browser-fixture.mjs'
+      - 'web/package-lock.json'
+      - '.github/workflows/stepup-fixture.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/stepupfixture/**'
+      - 'web/tests/stepup-browser-fixture.mjs'
+      - 'web/package-lock.json'
+      - '.github/workflows/stepup-fixture.yml'
+permissions:
+  contents: read
+jobs:
+  fixture-go:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tests/stepupfixture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache-dependency-path: tests/stepupfixture/go.sum
+      - run: go test ./...
+      - run: go vet ./...
+      - if: runner.os != 'Windows'
+        run: go test -race ./...
+  fixture-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache-dependency-path: tests/stepupfixture/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install locked browser dependencies
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Required disposable browser fixture (fail if unavailable)
+        working-directory: tests/stepupfixture
+        env:
+          JJREMOTE_STEPUP_BROWSER: '1'
+        run: go test ./... -run '^TestChromiumSyntheticStepup$' -count=1 -v
