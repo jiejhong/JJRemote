@@ -1,0 +1,34 @@
+name: Offline ingress evidence fixture
+on:
+  pull_request:
+    branches: [main, "feat/**"]
+    paths:
+      - 'tests/ingressevidence/**'
+      - '.github/workflows/ingress-evidence.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/ingressevidence/**'
+      - '.github/workflows/ingress-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  offline-fixture:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: tests/ingressevidence
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - run: go test ./...
+      - run: go vet ./...
+      - if: runner.os != 'Windows'
+        run: go test -race ./...
