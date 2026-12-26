@@ -26,6 +26,7 @@ type NativeEntry struct {
 	BindingID           string `json:"bindingId,omitempty"`
 	Managed             bool   `json:"managed"`
 	DebugAvailable      bool   `json:"debugAvailable"`
+	DebugReadiness      string `json:"debugReadiness,omitempty"`
 	ObserverAvailable   bool   `json:"observerAvailable"`
 	CatalogOnly         bool   `json:"catalogOnly,omitempty"`
 	Source              string `json:"source,omitempty"`
