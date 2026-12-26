@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -20,11 +21,15 @@ import (
 const historyLineLimit = 2 << 20
 const historyPageItems = 100
 const historyPageBytes = 256 << 10
+const codexJSONLOlderPrefix = "codex-jsonl-older:"
+const codexReverseScanBytes = 16 << 20
+const codexReverseScanRecords = 10000
 
 type fileCursor struct {
 	Offset   int64  `json:"o"`
 	Header   string `json:"h"`
 	Previous string `json:"p"`
+	Scope    string `json:"s,omitempty"`
 }
 
 func hashBytes(b []byte) string { v := sha256.Sum256(b); return hex.EncodeToString(v[:]) }
@@ -195,13 +200,145 @@ func previousBlock(f *os.File, off int64) (string, error) {
 	}
 	return hashBytes(b), nil
 }
-func toFileCursor(f *os.File, off int64, header string) (string, error) {
+func toFileCursor(f *os.File, off int64, header, scope string) (string, error) {
 	previous, e := previousBlock(f, off)
 	if e != nil {
 		return "", agent.ErrIdentity
 	}
-	b, _ := json.Marshal(fileCursor{off, header, previous})
+	b, _ := json.Marshal(fileCursor{Offset: off, Header: header, Previous: previous, Scope: scope})
 	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+func fromFileCursor(f *os.File, cursor, header, scope string, floor, size int64, strictScope bool) (int64, error) {
+	b, e := base64.RawURLEncoding.DecodeString(cursor)
+	var c fileCursor
+	if e != nil || json.Unmarshal(b, &c) != nil || c.Header != header || c.Offset < floor || c.Offset > size || (strictScope && c.Scope != scope) || (c.Scope != "" && c.Scope != scope) {
+		return 0, agent.ErrIdentity
+	}
+	var last [1]byte
+	if c.Offset <= 0 {
+		return 0, agent.ErrIdentity
+	}
+	if _, e = f.ReadAt(last[:], c.Offset-1); e != nil || last[0] != '\n' {
+		return 0, agent.ErrIdentity
+	}
+	prior, e := previousBlock(f, c.Offset)
+	if e != nil || prior != c.Previous {
+		return 0, agent.ErrIdentity
+	}
+	return c.Offset, nil
+}
+
+// Complete record boundary at the captured file size; never consume a writer's
+// partially appended JSONL line. The search is bounded by the existing line cap.
+func codexCompleteEnd(f *os.File, floor, size int64) (int64, error) {
+	if size < floor {
+		return 0, agent.ErrIdentity
+	}
+	if size == floor {
+		return floor, nil
+	}
+	start := size - int64(historyLineLimit+1)
+	if start < floor {
+		start = floor
+	}
+	buf := make([]byte, size-start)
+	if _, e := f.ReadAt(buf, start); e != nil {
+		return 0, agent.ErrIdentity
+	}
+	if n := bytes.LastIndexByte(buf, '\n'); n >= 0 {
+		return start + int64(n+1), nil
+	}
+	if start == floor && size-floor <= historyLineLimit {
+		return floor, nil
+	}
+	return 0, agent.ErrUnsupported
+}
+
+// Read at most a fixed-size tail, always using the exact same projection as the
+// forward reader. An older cursor is a *separate* exclusive boundary; it never
+// moves the forward append cursor. If a large tool-only tail exhausts this scan,
+// the older cursor still permits explicit earlier pages without an unbounded scan.
+func codexReversePage(ctx context.Context, f *os.File, id, header, scope string, floor, end int64, recent bool) (agent.HistoryPage, error) {
+	out := agent.HistoryPage{Items: []agent.Item{}}
+	if end < floor {
+		return out, agent.ErrIdentity
+	}
+	start := end - int64(codexReverseScanBytes)
+	if start < floor {
+		start = floor
+	}
+	buf := make([]byte, end-start)
+	if len(buf) > 0 {
+		if _, e := f.ReadAt(buf, start); e != nil {
+			return out, agent.ErrIdentity
+		}
+	}
+	if start > floor {
+		var prev [1]byte
+		if _, e := f.ReadAt(prev[:], start-1); e != nil {
+			return out, agent.ErrIdentity
+		}
+		if prev[0] != '\n' {
+			n := bytes.IndexByte(buf, '\n')
+			if n < 0 || n >= historyLineLimit {
+				return out, agent.ErrUnsupported
+			}
+			start += int64(n + 1)
+			buf = buf[n+1:]
+			if len(buf) == 0 {
+				return out, agent.ErrUnsupported
+			}
+		}
+	}
+	remaining, used, records := len(buf), 0, 0
+	for remaining > 0 && records < codexReverseScanRecords && len(out.Items) < historyPageItems {
+		if e := ctx.Err(); e != nil {
+			return agent.HistoryPage{}, e
+		}
+		if buf[remaining-1] != '\n' {
+			return agent.HistoryPage{}, agent.ErrIdentity
+		}
+		lineStart := bytes.LastIndexByte(buf[:remaining-1], '\n') + 1
+		line := buf[lineStart:remaining]
+		if len(line) > historyLineLimit {
+			return agent.HistoryPage{}, agent.ErrUnsupported
+		}
+		item, e := projectCodexLine(line, id, start+int64(lineStart))
+		if e != nil {
+			return agent.HistoryPage{}, e
+		}
+		if item.Type != "" {
+			if len(out.Items) > 0 && used+len(item.Text) > historyPageBytes {
+				break
+			}
+			out.Items = append(out.Items, item)
+			used += len(item.Text)
+		}
+		remaining = lineStart
+		records++
+	}
+	for i, j := 0, len(out.Items)-1; i < j; i, j = i+1, j-1 {
+		out.Items[i], out.Items[j] = out.Items[j], out.Items[i]
+	}
+	var e error
+	if recent {
+		out.NextCursor, e = toFileCursor(f, end, header, scope)
+		if e != nil {
+			return agent.HistoryPage{}, e
+		}
+	}
+	if boundary := start + int64(remaining); boundary > floor {
+		if boundary >= end {
+			return agent.HistoryPage{}, agent.ErrUnsupported
+		}
+		out.OlderCursor, e = toFileCursor(f, boundary, header, scope)
+		if e != nil {
+			return agent.HistoryPage{}, e
+		}
+		out.OlderCursor = codexJSONLOlderPrefix + out.OlderCursor
+	}
+	return out, nil
 }
 func codexHistory(ctx context.Context, p Profile, id, cursor string) (agent.HistoryPage, error) {
 	out := agent.HistoryPage{Items: []agent.Item{}}
@@ -240,20 +377,33 @@ func codexHistory(ctx context.Context, p Profile, id, cursor string) (agent.Hist
 	}
 	off := int64(len(first))
 	header := hashBytes(first)
-	if cursor != "" {
-		b, e := base64.RawURLEncoding.DecodeString(cursor)
+	scopeHash := hashBytes([]byte("codex-jsonl-v1\x00" + p.ID + "\x00" + id + "\x00" + filepath.Clean(path)))
+	recent, older := cursor == "recent", strings.HasPrefix(cursor, codexJSONLOlderPrefix)
+	if recent || older {
+		var end int64
+		if recent {
+			end, e = codexCompleteEnd(f, off, st.Size())
+		} else {
+			end, e = fromFileCursor(f, strings.TrimPrefix(cursor, codexJSONLOlderPrefix), header, scopeHash, off, st.Size(), true)
+		}
 		if e != nil {
-			return out, agent.ErrIdentity
+			return out, e
 		}
-		var c fileCursor
-		if json.Unmarshal(b, &c) != nil || c.Header != header || c.Offset < off || c.Offset > st.Size() {
-			return out, agent.ErrIdentity
+		out, e = codexReversePage(ctx, f, id, header, scopeHash, off, end, recent)
+		if e != nil {
+			return agent.HistoryPage{}, e
 		}
-		prior, e := previousBlock(f, c.Offset)
-		if e != nil || prior != c.Previous {
-			return out, agent.ErrIdentity
+		after, e := os.Lstat(path)
+		if e != nil || !os.SameFile(st, after) || after.Size() < end {
+			return agent.HistoryPage{}, agent.ErrIdentity
 		}
-		off = c.Offset
+		return out, nil
+	}
+	if cursor != "" {
+		off, e = fromFileCursor(f, cursor, header, scopeHash, off, st.Size(), false)
+		if e != nil {
+			return out, e
+		}
 	}
 	if _, e = f.Seek(off, io.SeekStart); e != nil {
 		return out, agent.ErrIdentity
@@ -275,84 +425,93 @@ func codexHistory(ctx context.Context, p Profile, id, cursor string) (agent.Hist
 		n := len(line)
 		records++
 		consumed += n
-		var frame struct {
-			Type    string
-			Payload struct {
-				Type     string
-				Message  string
-				Text     string
-				ThreadID string `json:"thread_id"`
-				TurnID   string `json:"turn_id"`
-				Item     struct {
-					ID      string
-					Type    string
-					Content []struct {
-						Type string
-						Text string
-					}
-				}
-			}
+		item, e := projectCodexLine(line, id, off)
+		if e != nil {
+			return out, e
 		}
-		if json.Unmarshal(line, &frame) != nil {
-			return out, agent.ErrUnsupported
-		}
-		// Current native Codex rollout emits item_completed with authoritative thread,
-		// turn and UserMessage/AgentMessage item identity. Legacy event_msg entries
-		// can also project the two conversation-only message types. response_item
-		// contains environment/instruction records and is never included.
-		var kind, text string
-		itemID, turnID := fmt.Sprintf("codex:%d", off), fmt.Sprintf("codex:%d", off)
-		if frame.Type == "event_msg" {
-			switch frame.Payload.Type {
-			case "item_completed":
-				x := frame.Payload
-				if x.ThreadID != id {
-					return out, agent.ErrIdentity
-				}
-				if x.Item.Type == "UserMessage" || x.Item.Type == "AgentMessage" {
-					if x.Item.ID == "" || x.TurnID == "" {
-						return out, agent.ErrIdentity
-					}
-					kind = "user"
-					if x.Item.Type == "AgentMessage" {
-						kind = "assistant"
-					}
-					itemID = x.Item.ID
-					turnID = x.TurnID
-					parts := []string{}
-					for _, v := range x.Item.Content {
-						if v.Type == "text" || v.Type == "Text" {
-							parts = append(parts, v.Text)
-						}
-					}
-					text = strings.Join(parts, "")
-				}
-			case "user_message":
-				kind = "user"
-				text = frame.Payload.Message
-			case "agent_message":
-				kind = "assistant"
-				text = frame.Payload.Message
-				if text == "" {
-					text = frame.Payload.Text
-				}
-			}
-		}
-		if kind != "" && strings.TrimSpace(text) != "" {
-			text = safeHistoryText(text, 64<<10)
-			if len(out.Items) > 0 && total+len(text) > historyPageBytes {
+		if item.Type != "" {
+			if len(out.Items) > 0 && total+len(item.Text) > historyPageBytes {
 				break
 			}
-			total += len(text)
-			out.Items = append(out.Items, agent.Item{ID: itemID, TurnID: turnID, Type: kind, Text: text})
+			total += len(item.Text)
+			out.Items = append(out.Items, item)
 		}
 		off += int64(n)
 	}
-	out.NextCursor, e = toFileCursor(f, off, header)
+	out.NextCursor, e = toFileCursor(f, off, header, scopeHash)
 	if e != nil {
 		return agent.HistoryPage{}, e
 	}
 	return out, nil
+}
+func projectCodexLine(line []byte, id string, off int64) (agent.Item, error) {
+	var frame struct {
+		Type    string
+		Payload struct {
+			Type     string
+			Message  string
+			Text     string
+			ThreadID string `json:"thread_id"`
+			TurnID   string `json:"turn_id"`
+			Item     struct {
+				ID      string
+				Type    string
+				Content []struct {
+					Type string
+					Text string
+				}
+			}
+		}
+	}
+	if json.Unmarshal(line, &frame) != nil {
+		return agent.Item{}, agent.ErrUnsupported
+	}
+	// Current native Codex rollout emits item_completed with authoritative thread,
+	// turn and UserMessage/AgentMessage item identity. Legacy event_msg entries
+	// can also project the two conversation-only message types. response_item
+	// contains environment/instruction records and is never included.
+	var kind, text string
+	itemID, turnID := fmt.Sprintf("codex:%d", off), fmt.Sprintf("codex:%d", off)
+	if frame.Type == "event_msg" {
+		switch frame.Payload.Type {
+		case "item_completed":
+			x := frame.Payload
+			if x.ThreadID != id {
+				return agent.Item{}, agent.ErrIdentity
+			}
+			if x.Item.Type == "UserMessage" || x.Item.Type == "AgentMessage" {
+				if x.Item.ID == "" || x.TurnID == "" {
+					return agent.Item{}, agent.ErrIdentity
+				}
+				kind = "user"
+				if x.Item.Type == "AgentMessage" {
+					kind = "assistant"
+				}
+				itemID = x.Item.ID
+				turnID = x.TurnID
+				parts := []string{}
+				for _, v := range x.Item.Content {
+					if v.Type == "text" || v.Type == "Text" {
+						parts = append(parts, v.Text)
+					}
+				}
+				text = strings.Join(parts, "")
+			}
+		case "user_message":
+			kind = "user"
+			text = frame.Payload.Message
+		case "agent_message":
+			kind = "assistant"
+			text = frame.Payload.Message
+			if text == "" {
+				text = frame.Payload.Text
+			}
+		}
+	}
+	if kind == "" || strings.TrimSpace(text) == "" {
+		return agent.Item{}, nil
+	}
+	return agent.Item{ID: itemID, TurnID: turnID, Type: kind, Text: safeHistoryText(text, 64<<10)}, nil
 }
 func safeHistoryText(s string, n int) string {
 	s = strings.ToValidUTF8(s, "")
