@@ -622,3 +622,24 @@ label input { margin: 8px 0 12px; }
 .conversation-transcript{scroll-behavior:auto}
 .history-earlier{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;padding:6px 0 12px}.history-earlier button{min-height:40px}.read-only-footer{display:flex;align-items:center;justify-content:space-between;gap:8px}.jump-latest{min-height:36px;white-space:nowrap}
 @media(max-width:680px){.history-earlier button,.jump-latest{min-height:44px}}
+
+/* Read-only artifact directory and previews; use the same theme tokens. */
+.host-session-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
+.session-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.session-tabs button[aria-pressed="true"]{background:var(--selected);border-color:var(--primary)}
+.session-center[data-session-tab="artifacts"] > .selected-conversation{display:none}
+.host-session-view .session-artifacts{flex:1;display:block;min-height:0;overflow:auto;padding:12px;overscroll-behavior:contain}
+.artifact-browser{display:flex;flex-direction:column;gap:8px;min-width:0;padding:8px}
+.artifact-toolbar,.artifact-trail{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.artifact-toolbar strong{flex:1;overflow-wrap:anywhere}
+.artifact-trail button{max-width:100%;overflow-wrap:anywhere}
+.artifact-list{list-style:none;margin:0;padding:0;max-height:320px;overflow:auto}
+.artifact-list li button{width:100%;display:flex;justify-content:space-between;text-align:left;gap:8px;margin:2px 0;min-width:0}
+.artifact-list li button span{overflow-wrap:anywhere;min-width:0}
+.artifact-list small,.artifact-preview small{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.artifact-preview{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--hairline);padding-top:10px;min-width:0}
+.artifact-preview strong{overflow-wrap:anywhere}
+.artifact-preview pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto;margin:0;background:var(--subtle);padding:10px;color:var(--text)}
+.artifact-preview img,.artifact-preview video{max-width:100%;max-height:360px;object-fit:contain}
+.artifact-preview input{max-width:160px}
+@media(max-width:760px){.host-session-heading{gap:4px}.session-tabs button,.artifact-browser button{min-height:44px}.artifact-browser{padding:2px}.host-session-view .session-artifacts{padding:10px}.artifact-list{max-height:230px}}

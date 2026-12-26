@@ -27,7 +27,7 @@ JJRemote 的产品目标是研发主机上的统一工作台，未来可在手�
 - [x] PR7：主机/Agent/原生 Session 浏览器、独占调试席位、多旁观者、审计和显式 Tailnet HTTPS
 - [x] PR8：macOS 原生 CLI 生命周期、可复制启动方式、三平台 CI
 - [x] PR9：受控 N2N 静态 overlay 配置及拒绝测试（真实 N2N 联调待验）
-- [ ] 真实跨主机网络与物理设备联合验收；文件产物、双路视频、Electron / 手机端待开发
+- [ ] 真实跨主机网络与物理设备联合验收；双路视频、Electron / 手机端待开发
 
 PR1–9 已实现（各 PR 的合并状态以 GitHub 为准）。已验证 Windows/Linux 的真实原生 CLI（专用本地模型夹具）与浏览器、会话身份/历史/断线及租约隔离。实际物理设备、真实托管模型和跨机 Tailnet 不能由夹具结果代替。
 
@@ -163,3 +163,7 @@ Tailscale 优先；已有 N2N 的用户可显式选择 N2N。详见 [N2N 静态�
 ### 受控本机交接（现有原生 ID）
 
 已有默认个人 profile 仍为只读旁观；不直接接管任意外部 TUI。对已明确配置的专用受控原生 store，可由本机操作者先结束旧客户端、使用本机 handoff-source 命令登记同一现有 ID，确认受控原生进程退出后重新启动 Gateway。Gateway 和本机 source 共用 OS 数据锁，受控交接记录未验证或源任务结果不明确时禁止调试写入。详见 [受控交接与实际原生竞态验证](docs/verification/pr11-existing-session-discovery.md#local-controlled-source-handoff-same-native-store-no-clone)。
+
+### 会话文件 / 产物（只读）
+
+通过独立 `-artifact-config` 显式授权某一个研发会话或精确原生会话的导出目录；默认无授权根、不扫描项目或个人资料。详见 [文件产物配置、权限及预览边界](docs/session-artifacts.md)。

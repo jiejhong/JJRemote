@@ -383,7 +383,7 @@ func sessionExists(ctx context.Context, tx *sql.Tx, id string) error {
 }
 func (s *Store) AddPanel(ctx context.Context, sid, pluginID string, config json.RawMessage) (Panel, error) {
 	entry, ok := s.registry.Find(pluginID)
-	if !ok || (!entry.Manifest.Simulated && !plugin.IsDevice(pluginID)) {
+	if !ok || (!entry.Manifest.Simulated && !plugin.IsDevice(pluginID) && pluginID != "artifact.browser") {
 		return Panel{}, ErrUnsupported
 	}
 	cfg, e := entry.Validate(config)

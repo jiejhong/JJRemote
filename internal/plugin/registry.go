@@ -53,7 +53,7 @@ func New(entries ...Entry) (*Registry, error) {
 	r := &Registry{entries: make(map[string]Entry)}
 	for _, e := range entries {
 		m := e.Manifest
-		if !idPattern.MatchString(m.ID) || !versionPattern.MatchString(m.Version) || m.APIVersion != APIVersion || m.Kind != "panel" || m.Title == "" || m.Frontend == "" || m.Provider == "" || e.Validate == nil || (m.Simulated && e.Invoke == nil) || (!m.Simulated && ((m.ID != "agent.chat" && !IsDevice(m.ID)) || e.Invoke != nil)) {
+		if !idPattern.MatchString(m.ID) || !versionPattern.MatchString(m.Version) || m.APIVersion != APIVersion || m.Kind != "panel" || m.Title == "" || m.Frontend == "" || m.Provider == "" || e.Validate == nil || (m.Simulated && e.Invoke == nil) || (!m.Simulated && ((m.ID != "agent.chat" && !IsDevice(m.ID) && m.ID != "artifact.browser") || e.Invoke != nil)) {
 			return nil, fmt.Errorf("invalid mock manifest %q", m.ID)
 		}
 		seen := map[string]bool{}
@@ -112,7 +112,7 @@ func (r *Registry) Invoke(id, version string, config json.RawMessage, method str
 
 func Builtins() (*Registry, error) { return New(DemoEntry(), AgentEntry()) }
 func BuiltinsDevices() (*Registry, error) {
-	return New(DemoEntry(), AgentEntry(), DeviceEntry("uart", "UART / COM"), DeviceEntry("telnet", "Telnet"), DeviceEntry("adb", "USB ADB"), DeviceEntry("terminal", "Local terminal"))
+	return New(DemoEntry(), AgentEntry(), DeviceEntry("uart", "UART / COM"), DeviceEntry("telnet", "Telnet"), DeviceEntry("adb", "USB ADB"), DeviceEntry("terminal", "Local terminal"), ArtifactEntry())
 }
 
 // The mock is intentionally not a device, shell or agent adapter.
@@ -183,4 +183,14 @@ func AgentEntry() Entry {
 		}
 		return validateDemo(raw)
 	}}
+}
+
+func ArtifactEntry() Entry {
+	return Entry{Manifest: Manifest{ID: "artifact.browser", Version: "1.0.0", APIVersion: APIVersion, Kind: "panel", Title: "会话文件 / 产物", Frontend: "ArtifactPanel", Provider: "artifact.readonly", Capabilities: []string{"artifact.list", "artifact.read"}, MultiInstance: true, Simulated: false, ConfigSchema: json.RawMessage(`{"type":"object","properties":{"label":{"type":"string","minLength":1,"maxLength":80}},"additionalProperties":false}`)},
+		Validate: func(raw json.RawMessage) (json.RawMessage, error) {
+			if len(raw) == 0 || string(raw) == "{}" {
+				raw = json.RawMessage(`{"label":"会话文件 / 产物"}`)
+			}
+			return validateDemo(raw)
+		}}
 }
