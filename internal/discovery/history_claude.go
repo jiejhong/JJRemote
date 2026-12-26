@@ -23,6 +23,7 @@ const claudeHistoryLine = 2 << 20
 const claudeHistoryItems = 100
 const claudeHistoryBytes = 256 << 10
 const claudeHistoryText = 32 << 10
+const claudeJSONLOlderPrefix = "claude-jsonl-older:"
 
 type claudeCursor struct {
 	Offset int    `json:"o"`
@@ -183,7 +184,8 @@ func claudeInternalText(s string) bool {
 	return false
 }
 
-// claudeHistory projects an authorized exact transcript as forward pages.
+// claudeHistory projects an authorized exact transcript as forward or recent
+// pages. Older pages preserve the forward cursor and the original user turn.
 // Cursor binds the already consumed newline-terminated prefix. Appends preserve
 // it; a replaced/truncated/rewritten prefix fails closed. Polling the final
 // cursor returns the same cursor until a complete new record arrives.
@@ -223,18 +225,37 @@ func claudeHistory(ctx context.Context, p Profile, nativeID string, cursor strin
 	complete := bytes.LastIndexByte(data, '\n') + 1
 	data = data[:complete]
 	offset := 0
-	if cursor != "" {
-		b, e := base64.RawURLEncoding.DecodeString(cursor)
+	recent, older := cursor == "recent", strings.HasPrefix(cursor, claudeJSONLOlderPrefix)
+	descending := recent || older
+	limit := len(data)
+	if cursor != "" && !recent {
+		decode := cursor
+		if older {
+			decode = strings.TrimPrefix(cursor, claudeJSONLOlderPrefix)
+		}
+		b, e := base64.RawURLEncoding.DecodeString(decode)
 		var c claudeCursor
 		if e != nil || json.Unmarshal(b, &c) != nil || c.Offset < 0 || c.Offset > len(data) || (c.Offset > 0 && data[c.Offset-1] != '\n') || c.Sum != claudeHistoryDigest(p, nativeID, path, data[:c.Offset]) {
 			return out, agent.ErrIdentity
 		}
 		offset = c.Offset
+		if older {
+			limit = offset
+		}
 	}
 	turn := ""
 	seen := map[string]bool{}
 	scanned, used := 0, 0
-	for scanned < len(data) {
+	// A bounded rolling window avoids holding the entire projected history. We
+	// still validate the original prefix and reconstruct turn identity exactly
+	// as the existing forward path does, within its unchanged 64 MiB cap.
+	type tailItem struct {
+		item         agent.Item
+		offset, size int
+	}
+	window := make([]tailItem, 0, claudeHistoryItems+1)
+	more := false
+	for scanned < limit {
 		if e := ctx.Err(); e != nil {
 			return agent.HistoryPage{}, e
 		}
@@ -280,7 +301,17 @@ func claudeHistory(ctx context.Context, p Profile, nativeID string, cursor strin
 				}
 				item := agent.Item{ID: row.UUID, TurnID: turn, Type: kind, Text: text}
 				encoded, _ := json.Marshal(item)
-				if scanned >= offset {
+				if descending {
+					size := len(encoded) + 1
+					window = append(window, tailItem{item, scanned, size})
+					used += size
+					for len(window) > claudeHistoryItems || used > claudeHistoryBytes-1024 {
+						used -= window[0].size
+						window[0] = tailItem{}
+						window = window[1:]
+						more = true
+					}
+				} else if scanned >= offset {
 					if len(out.Items) >= claudeHistoryItems || used+len(encoded)+1 > claudeHistoryBytes-1024 {
 						break
 					}
@@ -296,6 +327,18 @@ func claudeHistory(ctx context.Context, p Profile, nativeID string, cursor strin
 	if e != nil || !os.SameFile(info, after) || !regular(path) || after.Size() < int64(complete) {
 		return agent.HistoryPage{}, agent.ErrIdentity
 	}
-	out.NextCursor = claudeHistoryCursor(p, nativeID, path, data[:scanned])
+	if descending {
+		for _, v := range window {
+			out.Items = append(out.Items, v.item)
+		}
+		if recent {
+			out.NextCursor = claudeHistoryCursor(p, nativeID, path, data[:scanned])
+		}
+		if more && len(window) > 0 {
+			out.OlderCursor = claudeJSONLOlderPrefix + claudeHistoryCursor(p, nativeID, path, data[:window[0].offset])
+		}
+	} else {
+		out.NextCursor = claudeHistoryCursor(p, nativeID, path, data[:scanned])
+	}
 	return out, nil
 }
