@@ -21,8 +21,8 @@ export class WorkbenchAPI {
     return response.status===204 ? undefined as T : await response.json() as T;
   }
   async hostInfo(){const info=await this.request<HostInfo>('/host');let saved='';try{saved=localStorage.getItem('jjremote.host.identity')||''}catch{};const pin=new URLSearchParams(location.hash.slice(1)).get('hostId');if((this.host&&this.host.hostId!==info.hostId)||(saved&&saved!==info.hostId)||(pin&&pin!==info.hostId))throw new APIError(409,'host_identity_changed');try{localStorage.setItem('jjremote.host.identity',info.hostId)}catch{};this.host=info;return info}
-  hostEngines(){return this.request<EngineInfo[]>('/agents')}
-  nativeSessions(engine:string,scope:string,cursor=''){return this.request<NativePage>('/agents/'+engine+'/sessions?scope='+encodeURIComponent(scope)+'&cursor='+encodeURIComponent(cursor))}
+  hostEngines(signal?:AbortSignal){return this.request<EngineInfo[]>('/agents','GET',undefined,signal)}
+  nativeSessions(engine:string,scope:string,cursor='',signal?:AbortSignal){return this.request<NativePage>('/agents/'+engine+'/sessions?scope='+encodeURIComponent(scope)+'&cursor='+encodeURIComponent(cursor),'GET',undefined,signal)}
   async connectExternal(entry:Pick<NativeEntry,'engine'|'profileRef'|'nativeThreadId'>){
     const h=this.host||await this.hostInfo();
     const result=await this.request<ExternalObserverConnection>('/external-session-connections','POST',{hostId:h.hostId,engine:entry.engine,profileScopeId:entry.profileRef,nativeSessionId:entry.nativeThreadId,mode:'observer',clientConnectionId:this.clientID});

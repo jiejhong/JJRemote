@@ -1,0 +1,12 @@
+# Existing-session catalog automatic updates
+
+The existing authenticated session catalog now refreshes the **currently selected external profile scope** roughly every 15 seconds. This reads the same metadata endpoint and does not grant a different scope, open conversation history, start an agent, or change network/authentication behavior.
+
+- The selected Agent/profile, search text, collapsed project groups and visible list anchor are retained when the same scope updates. A new scope starts a fresh list, and late responses to the previous scope cannot replace it.
+- Pause/resume is explicit. Polling stops while a session is open, the directory tab is hidden, the workbench replaces the directory, the user is logged out, or a manual request is active. Returning to the directory obeys the same minimum request interval. Managed execution catalogs remain manual-only, since enumerating them may involve a native runtime.
+- External owner pagination uses offset cursors, not a stable snapshot. Automatic updates deliberately pause after loading another page rather than combining a refreshed first page with older cached pages. `刷新首页` reloads the first page and resumes the enabled auto-update preference without resetting the search or project collapse state.
+- Only one catalog request is in flight, and obsolete requests are cancelled. The time of the last successful update is shown. Transient failures retain the last successful list and back off to 30/60 seconds; authentication/authorization failures clear the cached list and selected count, and stop automatic updates until the user explicitly retries. Automatic updates do not re-enumerate all Agent/profile scopes.
+
+Metadata reflects the native provider's existing read-only checkpoint/index and may lag an active native process. “Automatic updates” are periodic refresh, not a promise of real-time activity status or an automatic Agent connection.
+
+`web/e2e/catalog-refresh.spec.ts` exercises a real local Gateway with only synthetic metadata and one authorized transcript. The browser's clock advances the actual scheduler deterministically, and synthetic visibility/temporarily unavailable/revoked responses verify the UI states. It checks authorized new/changed entries, first-page throttle, selected profile, filter/group/scroll retention, paused/hidden/open-session/paged/logged-out behavior, error backoff, stale-response isolation, and a real non-owner exact-scope denial. No personal metadata, credentials, transcript, or hosted model are used.

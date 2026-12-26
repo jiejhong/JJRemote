@@ -3,7 +3,7 @@ import {useTranscriptFollow} from '../shell/useTranscriptFollow';
 import {secureRequestID} from '../sdk/uuid';
 import {useState,useEffect,useLayoutEffect,useRef} from 'react';
 import {WorkbenchAPI,APIError} from '../sdk/api';
-import type {HostInfo,EngineInfo,NativeEntry,NativeConnection,ExternalObserverConnection,Snapshot,NativeHistoryItem} from '../sdk/types';
+import type {HostInfo,EngineInfo,NativeEntry,NativePage,NativeConnection,ExternalObserverConnection,Snapshot,NativeHistoryItem} from '../sdk/types';
 import {acceptSnapshot,applyPage} from '../shell/reconcile.mjs';
 type SavedHost={url:string;name:string;hostId?:string};
 const engineNames:Record<string,string>={codex:'Codex',opencode:'OpenCode',claude:'Claude Code'};
@@ -18,11 +18,18 @@ function groupEntries(entries:NativeEntry[],filter:string){
 }
 async function copyID(id:string){if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(id);return}const t=document.createElement('textarea');t.value=id;t.style.position='fixed';t.style.opacity='0';document.body.append(t);t.select();try{if(!document.execCommand('copy'))throw Error('copy')}finally{t.remove()}}
 const live=new Set(['starting','running','interrupting','uncertain']);
+const catalogInterval=15000,catalogRetryMax=60000;
+const catalogKey=(e:EngineInfo)=>e.engine+':'+e.profileScopeId;
 function savedHosts():SavedHost[]{try{const v=JSON.parse(localStorage.getItem('jjremote.hosts')||'[]');return Array.isArray(v)?v.filter(x=>typeof x.url==='string'&&typeof x.name==='string').slice(0,20):[]}catch{return []}}
 export function HostBrowser({api,info}:{api:WorkbenchAPI;info:HostInfo}){
  const [hosts,setHosts]=useState<SavedHost[]>(savedHosts);const [url,setURL]=useState('');const [pin,setPin]=useState('');const [engines,setEngines]=useState<EngineInfo[]>([]);
  const [engine,setEngine]=useState<EngineInfo|null>(null);const [entries,setEntries]=useState<NativeEntry[]>([]);const [cursor,setCursor]=useState('');const [filter,setFilter]=useState('');const [error,setError]=useState('');const [busy,setBusy]=useState(false);
  const [collapsed,setCollapsed]=useState<Set<string>>(new Set());const [total,setTotal]=useState<number|undefined>();
+ const [autoRefresh,setAutoRefresh]=useState(true);const [paged,setPaged]=useState(false);
+ const [catalogRefreshing,setCatalogRefreshing]=useState(false);const [catalogError,setCatalogError]=useState('');const [catalogDenied,setCatalogDenied]=useState(false);const [lastCatalogUpdate,setLastCatalogUpdate]=useState<number>();
+ const [pageVisible,setPageVisible]=useState(()=>document.visibilityState==='visible');
+ const catalogScope=useRef(''),catalogRequest=useRef<AbortController|null>(null),catalogAttempt=useRef(0),catalogDelay=useRef(catalogInterval);
+ const entriesRef=useRef<NativeEntry[]>([]),refreshAnchor=useRef<{id:string;top:number;scroll:number}|null>(null);
  const [connection,setConnection]=useState<NativeConnection|null>(null);const [snapshot,setSnapshot]=useState<Snapshot|null>(null);const snapRef=useRef<Snapshot|null>(null);
  const [text,setText]=useState('');const [history,setHistory]=useState<NativeHistoryItem[]>([]);const [historyCursor,setHistoryCursor]=useState('');const [pending,setPending]=useState('');const [retry,setRetry]=useState(false);
  const [external,setExternal]=useState<{entry:NativeEntry;connection:ExternalObserverConnection}|null>(null);const externalRef=useRef<ExternalObserverConnection|null>(null);
@@ -37,14 +44,42 @@ export function HostBrowser({api,info}:{api:WorkbenchAPI;info:HostInfo}){
   void api.hostEngines().then(setEngines).catch(show);
   return()=>{const c=connRef.current;connRef.current=null;if(c)void api.releaseNative(c).catch(()=>{});const x=externalRef.current;externalRef.current=null;if(x)void api.releaseExternal(x).catch(()=>{})}
  },[api]);
+ useEffect(()=>{const visibility=()=>setPageVisible(document.visibilityState==='visible');document.addEventListener('visibilitychange',visibility);return()=>{document.removeEventListener('visibilitychange',visibility);catalogRequest.current?.abort();catalogRequest.current=null}},[api]);
+ useLayoutEffect(()=>{const prior=refreshAnchor.current;refreshAnchor.current=null;if(!prior)return;const row=[...document.querySelectorAll<HTMLElement>('[data-native-id]')].find(e=>e.dataset.nativeId===prior.id);if(row)window.scrollBy(0,row.getBoundingClientRect().top-prior.top);else window.scrollTo(0,prior.scroll)},[entries]);
  const addHost=()=>{try{const u=new URL(url);if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error();const item={url:u.origin,name:u.hostname,hostId:pin.trim()||undefined};const next=[...hosts.filter(x=>x.url!==item.url),item].slice(-20);setHosts(next);localStorage.setItem('jjremote.hosts',JSON.stringify(next));setURL('');setPin('');setError('')}catch{setError('请输入明确的 HTTPS 主机地址及可选 Host ID（不带路径/凭据）')}};
  const openHost=(h:SavedHost)=>{try{const u=new URL(h.url);if(u.protocol!=='https:')throw Error();if(h.hostId)u.hash='hostId='+encodeURIComponent(h.hostId);window.open(u.href,'_blank','noopener,noreferrer')}catch{setError('主机地址无效')}};
- const list=async(e:EngineInfo,more=false)=>{setBusy(true);setError('');if(!more&&engine?.profileScopeId!==e.profileScopeId){setEntries([]);setCursor('');setTotal(undefined);setFilter('');setEngine(e)}try{const p=await api.nativeSessions(e.engine,e.profileScopeId,more?cursor:'');setEntries(old=>[...new Map((more?[...old,...p.sessions]:p.sessions).map(v=>[v.nativeThreadId,v])).values()]);setCursor(p.nextCursor||'');setTotal(p.total);setEngine(e);if(!more){setCollapsed(new Set());if(engine?.profileScopeId!==e.profileScopeId)setFilter('')}void api.hostEngines().then(setEngines).catch(()=>{})}catch(x){show(x)}finally{setBusy(false)}};
+ const replaceEntries=(next:NativeEntry[],preservePosition=false)=>{
+  if(JSON.stringify(entriesRef.current)===JSON.stringify(next))return;
+  refreshAnchor.current=null;
+  if(preservePosition&&window.scrollY>8){const row=[...document.querySelectorAll<HTMLElement>('[data-native-id]')].find(el=>{const r=el.getBoundingClientRect();return r.bottom>64&&r.top<innerHeight});refreshAnchor.current={id:row?.dataset.nativeId||'',top:row?.getBoundingClientRect().top||0,scroll:window.scrollY}}
+  entriesRef.current=next;setEntries(next);
+ };
+ const beginCatalog=()=>{catalogRequest.current?.abort();const c=new AbortController();catalogRequest.current=c;catalogAttempt.current=Date.now();setCatalogRefreshing(true);return c};
+ const isCurrentCatalog=(c:AbortController,key:string)=>!c.signal.aborted&&catalogRequest.current===c&&catalogScope.current===key;
+ const finishCatalog=(c:AbortController)=>{if(catalogRequest.current===c){catalogRequest.current=null;setCatalogRefreshing(false)}};
+ const stopCatalogRead=()=>{const c=catalogRequest.current;if(c){c.abort();finishCatalog(c)}};
+ const applyCatalog=(e:EngineInfo,p:NativePage,more:boolean,background:boolean)=>{
+  // Old, late, or mismatched-scope replies must never populate the selected list.
+  if(p.sessions.some(v=>v.engine!==e.engine||v.profileRef!==e.profileScopeId))throw new APIError(403,'native_permission_denied');
+  const next=[...new Map((more?[...entriesRef.current,...p.sessions]:p.sessions).map(v=>[v.nativeThreadId,v])).values()];
+  replaceEntries(next,background);setCursor(p.nextCursor||'');setTotal(p.total);setPaged(more);setCatalogDenied(false);setCatalogError('');setLastCatalogUpdate(Date.now());catalogDelay.current=catalogInterval;
+  if(p.total!==undefined)setEngines(old=>old.map(v=>catalogKey(v)===catalogKey(e)?{...v,count:p.total}:v));
+ };
+ const catalogFailure=(x:unknown,background:boolean)=>{
+  if(x instanceof APIError&&(x.status===401||x.status===403)){
+   replaceEntries([]);setCursor('');setTotal(undefined);setPaged(false);setLastCatalogUpdate(undefined);setCatalogDenied(true);setAutoRefresh(false);setCatalogError('目录授权失效，已清空缓存；请重新登录或手动刷新。');setEngines(old=>old.map(v=>catalogKey(v)===catalogScope.current?{...v,count:undefined}:v));
+  }else{setCatalogError(entriesRef.current.length?'目录更新失败，保留上次成功结果。':'目录更新失败，暂时无法读取结果。');catalogDelay.current=Math.min(catalogRetryMax,catalogDelay.current*2);if(!background)show(x)}
+ };
+ const list=async(e:EngineInfo,more=false)=>{
+  const key=catalogKey(e),switching=catalogScope.current!==key;catalogScope.current=key;const c=beginCatalog();setBusy(true);setError('');setCatalogError('');
+  if(switching){replaceEntries([]);setCursor('');setTotal(undefined);setFilter('');setCollapsed(new Set());setPaged(false);setLastCatalogUpdate(undefined);setCatalogDenied(false);catalogDelay.current=catalogInterval;setEngine(e)}
+  try{const p=await api.nativeSessions(e.engine,e.profileScopeId,more?cursor:'',c.signal);if(!isCurrentCatalog(c,key))return;applyCatalog(e,p,more,false);if(!more){try{const current=await api.hostEngines(c.signal);if(isCurrentCatalog(c,key))setEngines(current)}catch(x){if(isCurrentCatalog(c,key)&&x instanceof APIError&&(x.status===401||x.status===403))catalogFailure(x,false)}}}catch(x){if(isCurrentCatalog(c,key))catalogFailure(x,false)}finally{if(isCurrentCatalog(c,key)){finishCatalog(c);setBusy(false)}}
+ };
  useEffect(()=>{if(!engine&&!busy){const first=engines.find(e=>e.catalogOnly&&e.status==='configured');if(first)void list(first)}},[engines,engine,busy]);
  const disconnect=async()=>{const c=connRef.current;if(c){connRef.current=null;try{await api.releaseNative(c)}catch{};setConnection(null);setSnapshot(null);snapRef.current=null;setHistory([]);setPending('');setRetry(false)}};
  const disconnectExternal=async()=>{const c=externalRef.current;externalRef.current=null;setExternal(null);if(c)await api.releaseExternal(c).catch(()=>{})};
- const openExternal=async(entry:NativeEntry)=>{if(busy||!entry.catalogOnly||!entry.observerAvailable)return;selectedEntry.current=entry;catalogScroll.current=window.scrollY;catalogFocus.current={id:entry.nativeThreadId,mode:'observer'};setOpening(true);setBusy(true);setError('');try{await disconnect();await disconnectExternal();const c=await api.connectExternal(entry);externalRef.current=c;setExternal({entry,connection:c})}catch(x){show(x)}finally{setBusy(false);setOpening(false)}};
- const connect=async(entry:NativeEntry,mode:'observer'|'debug')=>{selectedEntry.current=entry;catalogScroll.current=window.scrollY;catalogFocus.current={id:entry.nativeThreadId,mode};setOpening(true);setBusy(true);setError('');try{await disconnect();await disconnectExternal();const r=await api.connectNative(entry,mode);connRef.current=r.connection;setConnection(r.connection);snapRef.current=r.snapshot;setSnapshot(r.snapshot);setHistory([]);setHistoryCursor('');setText('');setPending('');setRetry(false)}catch(x){show(x)}finally{setBusy(false);setOpening(false)}};
+ const openExternal=async(entry:NativeEntry)=>{if(busy||!entry.catalogOnly||!entry.observerAvailable)return;stopCatalogRead();selectedEntry.current=entry;catalogScroll.current=window.scrollY;catalogFocus.current={id:entry.nativeThreadId,mode:'observer'};setOpening(true);setBusy(true);setError('');try{await disconnect();await disconnectExternal();const c=await api.connectExternal(entry);externalRef.current=c;setExternal({entry,connection:c})}catch(x){show(x)}finally{setBusy(false);setOpening(false)}};
+ const connect=async(entry:NativeEntry,mode:'observer'|'debug')=>{if(busy)return;stopCatalogRead();selectedEntry.current=entry;catalogScroll.current=window.scrollY;catalogFocus.current={id:entry.nativeThreadId,mode};setOpening(true);setBusy(true);setError('');try{await disconnect();await disconnectExternal();const r=await api.connectNative(entry,mode);connRef.current=r.connection;setConnection(r.connection);snapRef.current=r.snapshot;setSnapshot(r.snapshot);setHistory([]);setHistoryCursor('');setText('');setPending('');setRetry(false)}catch(x){show(x)}finally{setBusy(false);setOpening(false)}};
  useEffect(()=>{
   if(!connection)return;const c=connection,ctrl=new AbortController();let ws:WebSocket|undefined,timer:number|undefined,ready=false,connecting=false,retryAt=0,lastFrame=0;
   const alive=()=>!ctrl.signal.aborted&&connRef.current?.connectionId===c.connectionId;
@@ -64,6 +99,25 @@ export function HostBrowser({api,info}:{api:WorkbenchAPI;info:HostInfo}){
  },[connection?.connectionId,api]);
  const binding=snapshot?.agents[0];const current=binding?.requests.find(r=>live.has(r.status));
  const inSession=Boolean(external||(connection&&binding));
+ const chosenKey=engine?catalogKey(engine):'';
+ const refreshStatus=catalogDenied?catalogError:catalogError?catalogError+(autoRefresh&&engine?.catalogOnly&&!paged?' 将稍后自动重试。':engine?.catalogOnly&&!autoRefresh?' 自动更新已暂停。':''):!engine?.catalogOnly?'执行端目录仅手动刷新':!autoRefresh?'自动更新已暂停':paged?'已加载更多页，自动更新暂停；刷新首页后恢复':!pageVisible?'页面隐藏时暂停':catalogRefreshing?'正在更新目录…':'自动更新 · 约15秒';
+ const toggleAutoRefresh=()=>{if(autoRefresh)stopCatalogRead();setAutoRefresh(!autoRefresh)};
+ // Auto refresh only the currently selected existing-session metadata scope.
+ // Managed execution catalogs may invoke a runtime and remain manual-only.
+ // Offset-based pagination is not a snapshot; pause on explicitly loaded pages
+ // rather than merge a fresh first page with stale older pages.
+ useEffect(()=>{
+  if(!engine?.catalogOnly||!autoRefresh||!pageVisible||inSession||opening||busy||paged)return;
+  const chosen=engine,key=chosenKey;let timer:number|undefined,active:AbortController|undefined,stopped=false;
+  const alive=()=>!stopped&&catalogScope.current===key;
+  const schedule=()=>{if(alive())timer=window.setTimeout(()=>void tick(),Math.max(250,catalogDelay.current-(Date.now()-catalogAttempt.current)))};
+  async function tick(){
+   if(!alive()||document.visibilityState!=='visible')return;if(catalogRequest.current){schedule();return}
+   const c=beginCatalog();active=c;
+   try{const p=await api.nativeSessions(chosen.engine,chosen.profileScopeId,'',c.signal);if(alive()&&document.visibilityState==='visible'&&isCurrentCatalog(c,key))applyCatalog(chosen,p,false,true)}catch(x){if(alive()&&document.visibilityState==='visible'&&isCurrentCatalog(c,key))catalogFailure(x,true)}finally{if(alive()&&isCurrentCatalog(c,key)){finishCatalog(c);schedule()}}
+  }
+  schedule();return()=>{stopped=true;if(timer!==undefined)clearTimeout(timer);if(active&&catalogRequest.current===active){active.abort();finishCatalog(active)}};
+ },[api,chosenKey,engine?.catalogOnly,autoRefresh,pageVisible,inSession,opening,busy,paged]);
  const [artifactOpen,setArtifactOpen]=useState(false);const activeConnection=external?.connection.connectionId||connection?.connectionId||'';useEffect(()=>setArtifactOpen(false),[activeConnection]);
  const followManaged=useTranscriptFollow(connection?.connectionId||'',Boolean(history.length||binding?.requests.length));
  useLayoutEffect(()=>{if(inSession){wasInSession.current=true;window.scrollTo(0,0);viewHeading.current?.focus({preventScroll:true})}else if(wasInSession.current){wasInSession.current=false;window.scrollTo(0,catalogScroll.current);const prior=catalogFocus.current;if(prior){const row=[...document.querySelectorAll<HTMLElement>('[data-native-id]')].find(e=>e.dataset.nativeId===prior.id);const button=[...(row?.querySelectorAll('button')||[])].find(b=>(b.getAttribute('aria-label')||b.textContent)===(prior.mode==='debug'?'调试连接':'旁观连接'));button?.focus({preventScroll:true})}}},[inSession]);
@@ -87,8 +141,9 @@ export function HostBrowser({api,info}:{api:WorkbenchAPI;info:HostInfo}){
    <p className="muted">每台主机独立登录，不传递凭据。</p>
   </details></aside>
   <section className="host-card catalog-sessions"><h2>会话目录</h2><p className="catalog-subtitle muted">按 Agent 与项目浏览获授权的原生会话。</p>
-   <div className="native-actions">{[...engines].sort((a,b)=>Number(b.status==='configured')-Number(a.status==='configured')).map(e=><button key={e.engine+':'+e.profileScopeId} className={(engine?.profileScopeId===e.profileScopeId?'active-engine ':'')+(e.status==='configured'?'available-engine':'unavailable-engine')} aria-pressed={engine?.profileScopeId===e.profileScopeId} data-testid="engine-scope" disabled={busy||e.status!=='configured'} onClick={()=>void list(e)}><strong>{engineNames[e.engine]||e.engine}{!e.catalogOnly?' · 执行端':''}</strong><small>{e.status==='configured'?(e.catalogOnly?(e.label||'已有会话')+' · ':'')+(e.count===undefined?'已启用':e.count+' 个可见'):'未启用'}</small></button>)}</div>
-   {engine&&<><div className="native-filter"><label>筛选名称、原生ID和项目<input value={filter} onChange={e=>setFilter(e.target.value)}/></label><button disabled={busy} onClick={()=>void list(engine)}>刷新</button></div>
+   <div className="native-actions">{[...engines].sort((a,b)=>Number(b.status==='configured')-Number(a.status==='configured')).map(e=><button key={e.engine+':'+e.profileScopeId} className={(engine&&catalogKey(engine)===catalogKey(e)?'active-engine ':'')+(e.status==='configured'?'available-engine':'unavailable-engine')} aria-pressed={!!engine&&catalogKey(engine)===catalogKey(e)} data-testid="engine-scope" disabled={busy||e.status!=='configured'} onClick={()=>void list(e)}><strong>{engineNames[e.engine]||e.engine}{!e.catalogOnly?' · 执行端':''}</strong><small>{e.status==='configured'?(e.catalogOnly?(e.label||'已有会话')+' · ':'')+(e.count===undefined?'已启用':e.count+' 个可见'):'未启用'}</small></button>)}</div>
+   {engine&&<><div className="native-filter"><label>筛选名称、原生ID和项目<input value={filter} onChange={e=>setFilter(e.target.value)}/></label><button disabled={busy} onClick={()=>void list(engine)}>{paged?'刷新首页':'刷新'}</button></div>
+   <div className="catalog-refresh-bar"><div><span data-testid="catalog-refresh-state" role="status">{refreshStatus}</span>{lastCatalogUpdate!==undefined&&<small>上次成功：{new Date(lastCatalogUpdate).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})}</small>}</div>{engine.catalogOnly&&<button type="button" disabled={busy} aria-pressed={autoRefresh} onClick={toggleAutoRefresh}>{autoRefresh?'暂停自动更新':'恢复自动更新'}</button>}</div>
    <p className="catalog-count muted">{entries.length} 个已加载{total!==undefined?' / '+total+' 个可见':''}{cursor?' · 搜索当前已加载页，可继续加载':''} · 按项目和最近更新时间排序</p>
    {engine.catalogOnly&&<p className="catalog-explainer muted">外部已有会话默认只读。只有原生 ID 已完成受控交接，才可在纳管视图调试。</p>}
    <div className="host-sessions">{groupEntries(entries,filter).map(g=><section className="native-project" key={g.cwd} data-testid="native-project-group"><button className="project-toggle" aria-expanded={!collapsed.has(g.cwd)} onClick={()=>setCollapsed(old=>{const next=new Set(old);if(next.has(g.cwd))next.delete(g.cwd);else next.add(g.cwd);return next})}>{collapsed.has(g.cwd)?'▸':'▾'} {project(g.cwd)} <small>{g.rows.length} 个</small></button>{!collapsed.has(g.cwd)&&g.rows.map(e=><article key={e.nativeThreadId} data-testid="native-entry" data-native-id={e.nativeThreadId}><small className="entry-meta">{e.catalogOnly&&e.engine==='codex'&&!e.observerAvailable?'本机历史暂不可用 · ':e.catalogOnly?'只读 · ':''}{statusLabel(e.status)}{e.handoffReady?' · 受控交接已登记':e.managed?' · 已纳管':''} · {e.updatedAt?new Date(updated(e.updatedAt)).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):'更新时间未知'}</small><div className="entry-actions"><button className={"secondary-action"+(!e.debugAvailable?" unavailable-action":"")} disabled={busy||!e.debugAvailable} onClick={()=>void connect(e,'debug')}>调试连接</button><button className="observer-primary" disabled={busy||!e.observerAvailable} onClick={()=>void (e.catalogOnly?openExternal(e):connect(e,'observer'))} aria-label="旁观连接">{e.catalogOnly&&e.engine==='codex'&&!e.observerAvailable?'历史不可用':'旁观'}</button>{e.catalogOnly&&e.handoffReady&&e.handoffManagedScope&&<button onClick={()=>{const managed=engines.find(v=>v.engine===e.engine&&v.profileScopeId===e.handoffManagedScope);if(managed)void list(managed)}}>查看已交接的纳管会话</button>}</div><button className="entry-title" disabled={busy||!e.observerAvailable} onClick={()=>void(e.catalogOnly?openExternal(e):connect(e,'observer'))}>{e.title||e.nativeThreadId.slice(0,8)}</button><details className="technical-details"><summary>详情</summary>{e.catalogOnly&&e.engine==='codex'&&!e.observerAvailable&&<p>目录仍存在，但本机缺少可验证的历史记录。不会显示为正常空会话。</p>}{e.catalogOnly&&<p>{e.handoffReady?"已登记受控交接":"仅只读；尚未启用可验证的受控交接。"}</p>}<small>原生ID</small><code>{e.nativeThreadId}</code><small>完整项目目录</small><code>{e.cwd||'未记录'}</code>{e.source&&<small>来源：{e.source}</small>}<button onClick={()=>void copyID(e.nativeThreadId).catch(()=>setError('复制失败，请手动选择原生ID'))}>复制原生ID</button></details></article>)}</section>)}</div>{!groupEntries(entries,filter).length&&<p className="muted">没有匹配的已加载会话。</p>}{cursor&&<button disabled={busy} onClick={()=>void list(engine,true)}>下一页</button>}</>}
