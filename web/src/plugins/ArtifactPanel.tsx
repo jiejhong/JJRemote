@@ -34,11 +34,20 @@ export function ArtifactBrowser({api,scope}:{api:ArtifactPanelSDK;scope:Artifact
  const [mediaError,setMediaError]=useState('');
  const [listBusy,setListBusy]=useState(false);const [readBusy,setReadBusy]=useState(false);
  const [error,setError]=useState('');const [offset,setOffset]=useState('0');
+ const [progress,setProgress]=useState<{received:number;total:number}|null>(null);
+ const [segment,setSegment]=useState<{start:number;end:number}|null>(null);
+ const [notice,setNotice]=useState('');
+ const startByte=/^(0|[1-9][0-9]*)$/.test(offset)?Number(offset):NaN;
+ const validOffset=!!selected&&Number.isSafeInteger(startByte)&&startByte>=0&&Number.isSafeInteger(selected.size)&&startByte<selected.size;
+ const rangeEnd=validOffset?startByte+Math.min(chunk-1,selected!.size-1-startByte):0;
  const listAbort=useRef<AbortController|null>(null);const readAbort=useRef<AbortController|null>(null);
  const dir=trail.at(-1)?.id||'';
 
+ function cancelRead(){
+  readAbort.current?.abort();readAbort.current=null;setReadBusy(false);setProgress(null);setNotice('已取消此次读取；不会自动重试。');
+ }
  function clearSelection(){
-  readAbort.current?.abort();readAbort.current=null;setReadBusy(false);setSelected(null);setText('');setTextTruncated(false);setObjectURL('');setMediaType('');setMediaError('');setOffset('0');
+  readAbort.current?.abort();readAbort.current=null;setReadBusy(false);setSelected(null);setText('');setTextTruncated(false);setObjectURL('');setMediaType('');setMediaError('');setOffset('0');setProgress(null);setNotice('');setSegment(null);
  }
  async function list(cursor=0){
   listAbort.current?.abort();const c=new AbortController();listAbort.current=c;setListBusy(true);setError('');
@@ -76,7 +85,7 @@ export function ArtifactBrowser({api,scope}:{api:ArtifactPanelSDK;scope:Artifact
   for(let pos=0;pos<item.size;pos+=chunk){
    if(c.signal.aborted)throw new DOMException('Aborted','AbortError');
    const end=Math.min(item.size-1,pos+chunk-1);
-   const b=await api.artifactBytes(scope,item.id,pos,end,c.signal);
+   const b=await api.artifactBytes(scope,item.id,pos,end,c.signal,n=>{if(!c.signal.aborted)setProgress({received:pos+n,total:item.size})});
    if(b.byteLength!==end-pos+1)throw new Error('short file content');
    parts.push(b)
   }
@@ -88,22 +97,27 @@ export function ArtifactBrowser({api,scope}:{api:ArtifactPanelSDK;scope:Artifact
  }
  function runFile(kind:'preview'|'download'|'segment'){
   const item=selected;if(!item||readBusy)return;
-  const c=new AbortController();readAbort.current?.abort();readAbort.current=c;setReadBusy(true);setError('');setMediaError('');
+  const c=new AbortController();readAbort.current?.abort();readAbort.current=c;setReadBusy(true);setError('');setMediaError('');setNotice('');setProgress(null);setSegment(null);
   void (async()=>{try{
    if(kind==='segment'){
-    const start=Number(offset);if(!Number.isSafeInteger(start)||start<0||start>=item.size||!Number.isSafeInteger(item.size))throw new Error('invalid segment');
-    const end=Math.min(item.size-1,start+chunk-1);
-    const b=await api.artifactBytes(scope,item.id,start,end,c.signal);
-    if(!c.signal.aborted)save(new Blob([b],{type:'application/octet-stream'}),item.name+'.part-'+start+'-'+end);
+    if(!validOffset)return;
+    const start=startByte,end=rangeEnd,total=end-start+1;
+    setProgress({received:0,total});
+    const b=await api.artifactBytes(scope,item.id,start,end,c.signal,n=>{if(!c.signal.aborted)setProgress({received:n,total})});
+    if(b.byteLength!==total)throw new APIError(409,'artifact_changed');
+    if(!c.signal.aborted){
+     save(new Blob([b],{type:'application/octet-stream'}),item.name+'.part-'+start+'-'+end);
+     setSegment({start,end});setNotice('本段已交给浏览器下载；请确认保存结果。');
+    }
    } else {
     const mime=kind==='preview'?mimeForPreview(item):'application/octet-stream';if(!mime)throw new Error('unsupported preview');
     if(kind==='preview'&&mime.startsWith('video/')&&!document.createElement('video').canPlayType(mime)){setObjectURL('');setMediaError('当前浏览器不支持此视频格式，可下载后查看。');return}
-    const blob=await readFull(item,c,mime);if(c.signal.aborted)return;
+    setProgress({received:0,total:item.size});const blob=await readFull(item,c,mime);if(c.signal.aborted)return;
     if(kind==='preview'){setMediaType(mime);setObjectURL(URL.createObjectURL(blob))}
     else save(blob,item.name)
    }
   }catch(e){if(!c.signal.aborted)setError(errorText(e))}
-  finally{if(!c.signal.aborted)setReadBusy(false)}})()
+  finally{if(!c.signal.aborted){setReadBusy(false);setProgress(null)}}})()
  }
 
  return <div className="artifact-browser" data-testid="artifact-browser">
@@ -127,9 +141,15 @@ export function ArtifactBrowser({api,scope}:{api:ArtifactPanelSDK;scope:Artifact
     {!!mimeForPreview(selected)&&canBlob(selected)&&<button onClick={()=>runFile('preview')} disabled={readBusy}>预览媒体</button>}
     {canBlob(selected)&&<button onClick={()=>runFile('download')} disabled={readBusy}>下载文件</button>}
    </div>
-   {!canBlob(selected)&&Number.isSafeInteger(selected.size)&&<form className="artifact-toolbar" onSubmit={e=>{e.preventDefault();runFile('segment')}}><label>分段起始字节<input aria-label="Artifact offset" type="number" min="0" max={selected.size-1} value={offset} onChange={e=>setOffset(e.target.value)}/></label><button disabled={readBusy} type="submit">下载分段 (最多 16 MiB)</button></form>}
-   {!selected.preview&&<p className="muted">此类型仅安全下载，不嵌入执行或预览。</p>}
-   {readBusy&&<p className="muted">读取中…</p>}
+   {!canBlob(selected)&&Number.isSafeInteger(selected.size)&&selected.size>0&&<>
+    <p className="muted" data-testid="artifact-large-notice">{video.has(selected.mime||'')?'视频超过 64 MiB，当前不支持在线播放、拖动进度或流式预览。':'此文件超过 64 MiB，当前不能完整预览或一次下载。'}可逐段下载（每段最多 16 MiB）；各段不是独立可播放文件，不会自动拼接。</p>
+    <form className="artifact-toolbar" onSubmit={e=>{e.preventDefault();runFile('segment')}}><label>分段起始字节<input aria-label="Artifact offset" type="number" min="0" max={selected.size-1} value={offset} disabled={readBusy} onChange={e=>setOffset(e.target.value)}/></label><button disabled={readBusy||!validOffset} type="submit">下载分段 (最多 16 MiB)</button></form>
+    {validOffset&&<small data-testid="artifact-range">字节 {startByte}–{rangeEnd}（{prettySize(rangeEnd-startByte+1)}）</small>}
+    {segment&&<div className="artifact-toolbar"><small>已请求保存字节 {segment.start}–{segment.end}</small>{segment.end<selected.size-1&&<button disabled={readBusy} onClick={()=>{setOffset(String(segment.end+1));setSegment(null);setNotice('')}}>选择下一段</button>}</div>}
+   </>}
+   {!selected.preview&&canBlob(selected)&&<p className="muted">此类型仅安全下载，不嵌入执行或预览。</p>}
+   {readBusy&&<div className="artifact-toolbar"><span role="status" className="muted">{progress?'已读取 '+prettySize(progress.received)+' / '+prettySize(progress.total):'读取中…'}</span>{progress&&<progress aria-label="文件读取进度" max={Math.max(1,progress.total)} value={progress.received}/>}<button onClick={cancelRead}>取消读取</button></div>}
+   {notice&&<p role="status" className="muted">{notice}</p>}
   </section>}
   <small className="muted">仅显示明确授权的会话根；无上传、删除或任意路径访问。</small>
  </div>
