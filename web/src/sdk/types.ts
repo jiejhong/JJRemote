@@ -74,5 +74,5 @@ export interface ArtifactPanelSDK {
  artifactList(scope:ArtifactScope,dir?:string,cursor?:number,signal?:AbortSignal):Promise<ArtifactPage>;
  artifactMetadata(scope:ArtifactScope,id:string,signal?:AbortSignal):Promise<ArtifactItem>;
  artifactText(scope:ArtifactScope,id:string,signal?:AbortSignal):Promise<ArtifactText>;
- artifactBytes(scope:ArtifactScope,id:string,start?:number,end?:number,signal?:AbortSignal):Promise<ArrayBuffer>;
+ artifactBytes(scope:ArtifactScope,id:string,start?:number,end?:number,signal?:AbortSignal,onProgress?:(received:number)=>void):Promise<ArrayBuffer>;
 }

@@ -69,14 +69,28 @@ export class WorkbenchAPI {
   }
   artifactMetadata(scope:ArtifactScope,id:string,signal?:AbortSignal){return this.request<ArtifactItem>(this.artifactPath(scope,id)+'/metadata','GET',undefined,signal)}
   artifactText(scope:ArtifactScope,id:string,signal?:AbortSignal){return this.request<ArtifactText>(this.artifactPath(scope,id)+'/text','GET',undefined,signal)}
-  async artifactBytes(scope:ArtifactScope,id:string,start?:number,end?:number,signal?:AbortSignal){
+  async artifactBytes(scope:ArtifactScope,id:string,start?:number,end?:number,signal?:AbortSignal,onProgress?:(received:number)=>void){
     const range=start!==undefined&&end!==undefined?'bytes='+start+'-'+end:undefined;
     const r=await fetch('/api/v1'+this.artifactPath(scope,id)+'/content',{headers:{Authorization:'Bearer '+this.token,...(range?{Range:range}:{})},signal,credentials:'omit',cache:'no-store'});
     if(!r.ok){let code='artifact_unavailable';try{code=(await r.json()).error||code}catch{};throw new APIError(r.status,code)}
     if(range&&(r.status!==206||!r.headers.get('Content-Range')?.startsWith('bytes '+start+'-'+end+'/')))throw new APIError(409,'artifact_changed');
     const rawSize=r.headers.get('Content-Length');const size=rawSize===null?NaN:Number(rawSize);
     if(!Number.isSafeInteger(size)||size<0||size>16*1024*1024||(range&&size!==end!-start!+1))throw new APIError(409,'artifact_changed');
-    const b=await r.arrayBuffer();if(b.byteLength!==size)throw new APIError(409,'artifact_changed');return b
+    // Keep the same prevalidated 16 MiB length/range contract. Progress is
+    // observed bytes only; never grow a buffer beyond the advertised length.
+    if(onProgress&&r.body){
+      const b=new Uint8Array(size);const reader=r.body.getReader();let received=0;
+      try{
+        while(true){
+          const {done,value}=await reader.read();if(done)break;
+          if(signal?.aborted)throw new DOMException('Aborted','AbortError');
+          if(value.byteLength>size-received)throw new APIError(409,'artifact_changed');
+          b.set(value,received);received+=value.byteLength;onProgress(received);
+        }
+        if(received!==size)throw new APIError(409,'artifact_changed');return b.buffer;
+      }finally{try{await reader.cancel()}catch{}reader.releaseLock()}
+    }
+    const b=await r.arrayBuffer();if(b.byteLength!==size)throw new APIError(409,'artifact_changed');onProgress?.(b.byteLength);return b
   }
   plugins(){return this.request<Manifest[]>('/plugins')}
   engines(){return this.request<string[]>("/agent-engines")}

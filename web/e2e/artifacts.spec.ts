@@ -88,7 +88,34 @@ db.commit();db.close()`,path.join(profile,'state_5.sqlite'),alpha,beta]);
    await p.getByRole('button',{name:'文件 / 产物'}).click();const browserView=p.getByTestId('artifact-browser');await expect(browserView).toBeVisible();await browserView.getByText('Alpha 导出目录').click();await expect(browserView.getByText('sample.png')).toBeVisible();
    expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();await browserView.getByRole('button',{name:/pages/}).click();await browserView.getByText('report.md').click();await expect(browserView.getByTestId('artifact-text')).toContainText('never executes');await expect(browserView.locator('script')).toHaveCount(0);
    await browserView.getByRole('button',{name:'授权根'}).click();await browserView.getByText('Alpha 导出目录').click();await browserView.getByRole('button',{name:/many/}).click();await expect(browserView.getByTestId('artifact-item')).toHaveCount(64);await browserView.getByRole('button',{name:'下一页文件'}).click();await expect(browserView.getByTestId('artifact-item')).toHaveCount(70);
-   await browserView.getByRole('button',{name:'授权根'}).click();await browserView.getByText('Alpha 导出目录').click();await browserView.getByText('oversize.mp4').click();await expect(browserView.getByRole('button',{name:'预览媒体'})).toHaveCount(0);await expect(browserView.getByRole('button',{name:'下载分段 (最多 16 MiB)'})).toBeVisible();await browserView.getByText('document.pdf').click();await expect(browserView.getByRole('button',{name:'预览媒体'})).toHaveCount(0);const downloaded=p.waitForEvent('download');await browserView.getByRole('button',{name:'下载文件'}).click();const download=await downloaded;expect(download.suggestedFilename()).toBe('document.pdf');expect(await readFile(await download.path())).toEqual(doc);
+   await browserView.getByRole('button',{name:'授权根'}).click();await browserView.getByText('Alpha 导出目录').click();await browserView.getByText('oversize.mp4').click();await expect(browserView.getByRole('button',{name:'预览媒体'})).toHaveCount(0);await expect(browserView.getByRole('button',{name:'下载分段 (最多 16 MiB)'})).toBeVisible();
+   await expect(browserView.getByTestId('artifact-large-notice')).toContainText('不支持在线播放');
+   const offset=browserView.getByLabel('Artifact offset'),segmentButton=browserView.getByRole('button',{name:'下载分段 (最多 16 MiB)'});
+   for(const value of ['', '-1','68157440','1.5']){await offset.fill(value);await expect(segmentButton).toBeDisabled()}
+   await offset.fill('0');await expect(browserView.getByTestId('artifact-range')).toContainText('0–16777215');
+   // Hold only the synthetic request to exercise cancellation while in-flight.
+   // Subsequent downloads go through the actual gateway, not a mocked response.
+   let release!:()=>void,arrived!:()=>void;const gate=new Promise<void>(r=>release=r),seen=new Promise<void>(r=>arrived=r);
+   // Observe only AbortSignal events, without retaining URL or headers.
+   await p.evaluate(()=>{const original=window.fetch.bind(window);const state={aborted:0};(window as any).__artifactTest=state;window.fetch=(input,init)=>{if(typeof input==='string'&&input.endsWith('/content')&&init?.signal)init.signal.addEventListener('abort',()=>state.aborted++,{once:true});return original(input,init)}});
+   const pattern='**/artifacts/*/content';let downloads=0;const countDownload=()=>{downloads++};p.on('download',countDownload);
+   await p.route(pattern,async route=>{arrived();await gate;await route.abort().catch(()=>{})});
+   await segmentButton.click();await seen;
+   await expect(browserView.getByRole('progressbar',{name:'文件读取进度'})).toHaveAttribute('max','16777216');
+   await browserView.getByRole('button',{name:'取消读取'}).click();await expect(browserView.getByRole('status')).toContainText('已取消');
+   await expect.poll(()=>p.evaluate(()=>(window as any).__artifactTest.aborted)).toBeGreaterThanOrEqual(1);release();await p.unroute(pattern);expect(downloads).toBe(0);await expect(segmentButton).toBeEnabled();
+   const firstPart=p.waitForEvent('download');await segmentButton.click();const first=await firstPart;
+   expect(first.suggestedFilename()).toBe('oversize.mp4.part-0-16777215');expect((await readFile(await first.path())).length).toBe(16*1024*1024);
+   await expect(browserView.getByText('本段已交给浏览器下载')).toBeVisible();
+   await browserView.getByRole('button',{name:'选择下一段'}).click();await expect(offset).toHaveValue('16777216');
+   await offset.fill('68157436');const tailPart=p.waitForEvent('download');await segmentButton.click();const tail=await tailPart;
+   expect(tail.suggestedFilename()).toBe('oversize.mp4.part-68157436-68157439');expect(await readFile(await tail.path())).toEqual(Buffer.alloc(4));await expect(browserView.getByRole('button',{name:'选择下一段'})).toHaveCount(0);
+   let leaveRelease!:()=>void,leaveArrived!:()=>void;const leaveGate=new Promise<void>(r=>leaveRelease=r),leaveSeen=new Promise<void>(r=>leaveArrived=r);
+   await p.route(pattern,async route=>{leaveArrived();await leaveGate;await route.abort().catch(()=>{})});
+   const priorAborts=await p.evaluate(()=>(window as any).__artifactTest.aborted);await segmentButton.click();await leaveSeen;await p.getByRole('button',{name:'对话',exact:true}).click();await expect(browserView).toHaveCount(0);await expect.poll(()=>p.evaluate(()=>(window as any).__artifactTest.aborted)).toBeGreaterThan(priorAborts);leaveRelease();await p.unroute(pattern);
+   expect(downloads).toBe(2);p.off('download',countDownload);
+   await p.getByRole('button',{name:'文件 / 产物'}).click();await browserView.getByText('Alpha 导出目录').click();
+   await browserView.getByText('document.pdf').click();await expect(browserView.getByRole('button',{name:'预览媒体'})).toHaveCount(0);const downloaded=p.waitForEvent('download');await browserView.getByRole('button',{name:'下载文件'}).click();const download=await downloaded;expect(download.suggestedFilename()).toBe('document.pdf');expect(await readFile(await download.path())).toEqual(doc);
    await browserView.getByText('sample.png').click();await browserView.getByRole('button',{name:'预览媒体'}).click();const image=browserView.getByTestId('artifact-image');await expect(image).toBeVisible();await expect.poll(()=>image.evaluate((el:HTMLImageElement)=>el.naturalWidth)).toBe(240);
    const out=process.env.JJREMOTE_UI_SCREENSHOT_DIR;if(out){await mkdir(out,{recursive:true});await p.screenshot({path:path.join(out,(webkitOnly?'webkit':'chromium')+'-390-artifact-image.png'),animations:'disabled'})}
    const ext=await p.evaluate(()=>document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"')?'mp4':'webm');
