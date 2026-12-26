@@ -1,0 +1,43 @@
+name: Isolated tsnet observer fixture
+on:
+  pull_request:
+    branches: [main, "feat/**"]
+    paths:
+      - 'tests/tsnetfixture/**'
+      - '.github/workflows/tsnet-fixture.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/tsnetfixture/**'
+      - '.github/workflows/tsnet-fixture.yml'
+permissions:
+  contents: read
+jobs:
+  loopback-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: tests/tsnetfixture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: tests/tsnetfixture/go.sum
+      - name: Verify isolated test module
+        run: go vet ./...
+      - name: Build test binaries (never runtime with network)
+        run: |
+          go test -c -o "$RUNNER_TEMP/jjremote-tsnet-fixture" ./...
+          go test -race -c -o "$RUNNER_TEMP/jjremote-tsnet-fixture-race" ./...
+      - name: Enforced loopback-only namespace, normal and race
+        shell: bash
+        run: |
+          set -euo pipefail
+          for testbin in "$RUNNER_TEMP/jjremote-tsnet-fixture" "$RUNNER_TEMP/jjremote-tsnet-fixture-race"; do
+            home="$(mktemp -d /tmp/jjremote-tsnet-fixture-home.XXXXXXXX)"
+            # If namespaces are not available, fail; never run against a
+            # normal network or the real installed Tailnet daemon.
+            unshare -Urn sh -c 'set -e; ip link set lo up; exec env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME="$1" XDG_CONFIG_HOME="$1" JJREMOTE_ISOLATED_TSNET=1 "$2" -test.v -test.timeout=120s' sh "$home" "$testbin"
+          done
