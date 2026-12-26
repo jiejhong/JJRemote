@@ -27,6 +27,9 @@ var ErrForbidden = errors.New("native session permission denied")
 var ErrLease = errors.New("native debug lease occupied or expired")
 var idRE = regexp.MustCompile("^[A-Za-z0-9_-]{1,80}$")
 
+const maxObserverScopes = 500
+const maxDebugScopes = 100
+
 type Scope struct {
 	Engine          string `json:"engine"`
 	ProfileScopeID  string `json:"profileScopeId"`
@@ -170,7 +173,11 @@ func loadUsers(path, owner string) ([]Principal, error) {
 	digests := map[[32]byte]bool{p[0].digest: true}
 	for _, u := range cfg.Users {
 		h := sha256.Sum256([]byte(u.Token))
-		if !idRE.MatchString(u.ID) || ids[u.ID] || digests[h] || len(u.Token) < 32 || len(u.Token) > 256 || strings.ContainsAny(u.Token, "\r\n\t ") || (u.Role != "observer" && u.Role != "debug") || len(u.Scopes) == 0 || len(u.Scopes) > 100 {
+		maxScopes := maxDebugScopes
+		if u.Role == "observer" {
+			maxScopes = maxObserverScopes
+		}
+		if !idRE.MatchString(u.ID) || ids[u.ID] || digests[h] || len(u.Token) < 32 || len(u.Token) > 256 || strings.ContainsAny(u.Token, "\r\n\t ") || (u.Role != "observer" && u.Role != "debug") || len(u.Scopes) == 0 || len(u.Scopes) > maxScopes {
 			return nil, ErrForbidden
 		}
 		for _, s := range u.Scopes {
