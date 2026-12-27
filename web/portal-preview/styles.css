@@ -18,3 +18,7 @@ main{max-width:1380px;margin:auto;padding:42px clamp(18px,4vw,60px) 24px}
 @media(max-width:600px){.topbar{align-items:flex-start;gap:12px;padding:13px 16px}.themes button{padding:5px 7px}.brand div span{display:none}.mark{width:33px;height:33px;font-size:16px}.brand strong{font-size:15px}main{padding:25px 14px 16px}.intro{display:block;margin-bottom:20px}.flag{display:inline-block;margin-top:12px}.stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-bottom:20px}.stat{padding:12px}.stat strong{font-size:24px}.directory-head{display:block}.controls{margin-top:14px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.controls input{width:100%}.cards{grid-template-columns:minmax(0,1fr)}.card{padding:14px}footer{display:block}footer span{display:block;margin-top:5px}}
 @media(max-width:340px){.topbar{flex-direction:column}.controls{grid-template-columns:1fr}}
 
+
+.scenario{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px;padding:10px 14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;font-size:12px}
+.scenario div{display:flex;gap:6px;flex-shrink:0}.scenario button{border:1px solid var(--line);background:var(--soft);border-radius:7px;padding:6px 9px;cursor:pointer}.scenario button:disabled{opacity:.55;cursor:not-allowed}
+@media(max-width:600px){.scenario{align-items:flex-start;flex-direction:column}}
