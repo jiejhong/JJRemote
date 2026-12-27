@@ -60,7 +60,7 @@ export interface DevicePanelSDK{
 export interface NativeScope{engine:string;profileScopeId:string;nativeSessionId:string}
 export interface HostInfo{hostId:string;name:string;protocolVersion:number;principal:{id:string;role:string};capabilities:string[]}
 export interface EngineInfo{engine:string;version:string;profileScopeId:string;status:string;capabilities:string[];label?:string;catalogOnly?:boolean;count?:number}
-export interface NativeEntry{engine:string;profileRef:string;nativeThreadId:string;cwd:string;cliVersion:string;title:string;updatedAt:number;status:string;materialized:boolean;labSessionId:string;bindingId?:string;managed:boolean;debugAvailable:boolean;observerAvailable:boolean;catalogOnly?:boolean;source?:string;handoffReady?:boolean;handoffRequired?:boolean;handoffManagedScope?:string}
+export interface NativeEntry{engine:string;profileRef:string;nativeThreadId:string;cwd:string;cliVersion:string;title:string;updatedAt:number;status:string;materialized:boolean;labSessionId:string;bindingId?:string;managed:boolean;debugAvailable:boolean;debugReadiness?:string;observerAvailable:boolean;catalogOnly?:boolean;source?:string;handoffReady?:boolean;handoffRequired?:boolean;handoffManagedScope?:string}
 export interface NativePage{sessions:NativeEntry[];nextCursor?:string;total?:number}
 export interface NativeConnection{connectionId:string;clientConnectionId:string;hostId:string;scope:NativeScope;userId:string;mode:'debug'|'observer';leaseId?:string;fence:number;expiresInSeconds:number;binding:AgentBinding}
 export interface NativeConnectResult{connection:NativeConnection;snapshot:Snapshot;watermark:number}

@@ -275,6 +275,7 @@ func (s *Service) Catalog(ctx context.Context, p Principal, engine, scope, curso
 		if e == nil {
 			for idx := range page.Sessions {
 				s.markExternalHandoff(ctx, p, &page.Sessions[idx])
+				page.Sessions[idx].DebugReadiness = debugReadiness(p, page.Sessions[idx], false)
 			}
 		}
 		return page, e
@@ -330,6 +331,7 @@ func (s *Service) Catalog(ctx context.Context, p Principal, engine, scope, curso
 				n.DebugAvailable = false
 			}
 			s.markManagedHandoff(ctx, p, &n)
+			n.DebugReadiness = debugReadiness(p, n, s.writers[sc] != "")
 			filtered = append(filtered, n)
 		}
 	}
