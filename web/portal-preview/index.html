@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>JJRemote · 主机总览预览</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./preview.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="mark" aria-hidden="true">JJ</span><div><strong>JJRemote</strong><span>Central Portal</span></div></div>
+    <div class="themes" role="group" aria-label="配色主题">
+      <button type="button" data-theme-value="light" aria-pressed="true">浅白</button>
+      <button type="button" data-theme-value="dark" aria-pressed="false">暗灰</button>
+      <button type="button" data-theme-value="rose" aria-pressed="false">浅红</button>
+    </div>
+  </header>
+  <main>
+    <div class="intro"><div><div class="eyebrow">WORKSPACE / HOST DIRECTORY</div><h1>研发主机总览</h1><p>一处查看主机状态和 Agent 目录。</p></div><span class="flag">模拟数据 · 只读预览</span></div>
+    <section class="stats" aria-label="主机状态统计" id="stats"></section>
+    <section class="directory" aria-labelledby="directory-heading">
+      <header class="directory-head"><div><h2 id="directory-heading">主机目录</h2><p id="record-count" aria-live="polite"></p></div><div class="controls"><label class="search">搜索主机<input id="search" type="search" placeholder="名称或 Agent"></label><label>在线状态<select id="status-filter"><option value="all">全部状态</option><option value="online">在线</option><option value="offline">离线</option><option value="unknown">未知</option><option value="expired">已过期</option></select></label></div></header>
+      <div class="cards" id="host-cards" aria-live="polite"></div>
+      <p id="empty" class="empty" hidden>没有匹配的模拟主机。</p>
+    </section>
+    <footer><span>预览使用固定合成数据；不读取、发现或连接任何实际主机。</span><span>JJRemote · P0 UI</span></footer>
+  </main>
+</body>
+</html>
