@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>JJRemote · 主机总览预览</title>
   <link rel="stylesheet" href="./styles.css">
+  <script src="./fixture.js" defer></script>
   <script src="./preview.js" defer></script>
 </head>
 <body>
@@ -19,6 +20,7 @@
   </header>
   <main>
     <div class="intro"><div><div class="eyebrow">WORKSPACE / HOST DIRECTORY</div><h1>研发主机总览</h1><p>一处查看主机状态和 Agent 目录。</p></div><span class="flag">模拟数据 · 只读预览</span></div>
+    <section class="scenario" aria-label="模拟状态演示"><p id="scenario-note" aria-live="polite"></p><div><button type="button" id="next-frame">推进模拟状态</button><button type="button" id="reset-frame">重置</button></div></section>
     <section class="stats" aria-label="主机状态统计" id="stats"></section>
     <section class="directory" aria-labelledby="directory-heading">
       <header class="directory-head"><div><h2 id="directory-heading">主机目录</h2><p id="record-count" aria-live="polite"></p></div><div class="controls"><label class="search">搜索主机<input id="search" type="search" placeholder="名称或 Agent"></label><label>在线状态<select id="status-filter"><option value="all">全部状态</option><option value="online">在线</option><option value="offline">离线</option><option value="unknown">未知</option><option value="expired">已过期</option></select></label></div></header>
